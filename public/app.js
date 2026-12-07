@@ -11451,24 +11451,39 @@ function latestCommitWorkItemTested(item, target) {
 function latestSafeCommitSha(entry, target) {
   const { commits } = entry;
   const environment = LATEST_SAFE_TARGETS.find(candidate => candidate.key === target)?.environment;
-  let safeSha = "";
+  const onTarget = commit => (latestCommitEnvironments(entry, commit) || []).includes(environment);
+  // Index of the oldest commit in the safe run; commits.length when there is none.
+  let safeFrom = commits.length;
   for (let index = commits.length - 1; index >= 0; index--) {
     const commit = commits[index];
-    const onTarget = (latestCommitEnvironments(entry, commit) || []).includes(environment);
     // safeToDeploy (PR label, only for commits without a work item) allows one step: to ACC from
     // Development, and to PRD only once the commit is on Acceptance.
     const safeByLabel = commit.safeToDeploy && !commit.workItems.length
       && (target === "acceptance" || (latestCommitEnvironments(entry, commit) || []).includes("Acceptance"));
     // AB#0000 in the commit or PR title marks work that needs no story: safe for every target.
     if (safeByLabel || (commit.noStoryMarker && !commit.workItems.length)) {
-      safeSha = commit.sha;
+      safeFrom = index;
       continue;
     }
-    if (!onTarget && !commit.workItems.length) break;
-    if (!onTarget && !commit.workItems.every(item => latestCommitWorkItemTested(item, target))) break;
-    safeSha = commit.sha;
+    if (!onTarget(commit) && !commit.workItems.length) break;
+    if (!onTarget(commit) && !commit.workItems.every(item => latestCommitWorkItemTested(item, target))) break;
+    safeFrom = index;
   }
-  return safeSha;
+  // A work item's commits go together: a commit in the safe run whose work item also has a newer
+  // commit outside it (one that is not safe) makes the run end just before it. Commits already on
+  // the target stay safe. Repeat, since a shorter run can leave more work items split.
+  for (let changed = true; changed && safeFrom < commits.length;) {
+    changed = false;
+    const unsafeIds = new Set(commits.slice(0, safeFrom).flatMap(commit => commit.workItems.map(item => item.id)));
+    for (let index = commits.length - 1; index >= safeFrom; index--) {
+      const commit = commits[index];
+      if (onTarget(commit) || !commit.workItems.some(item => unsafeIds.has(item.id))) continue;
+      safeFrom = index + 1;
+      changed = true;
+      break;
+    }
+  }
+  return commits[safeFrom]?.sha || "";
 }
 
 // Whether the latest safe commit still has to be deployed to the target, and if so how many
@@ -11795,8 +11810,8 @@ function createLatestCommitRow(commit, safeShas, repository, entry) {
     badge.classList.toggle("is-on-target", onTarget);
     badge.textContent = `${onTarget ? "✓" : "→"} ${target.short}`;
     const rule = target.key === "acceptance"
-      ? "Latest safe ACC: the newest commit that can go from Development to Acceptance. It and all older commits are already on Acceptance, their work items are Ready for release to accept, Test on acc or finished, their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000."
-      : "Latest safe PRD: the newest commit that can go from Acceptance to Production. It and all older commits are already on Production, their work items are Resolved, Closed, Done or Completed, they are on Acceptance and their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000.";
+      ? "Latest safe ACC: the newest commit that can go from Development to Acceptance. It and all older commits are already on Acceptance, their work items are Ready for release to accept, Test on acc or finished, their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000. A commit with a work item is only safe when every newer commit in the list with that work item is safe too."
+      : "Latest safe PRD: the newest commit that can go from Acceptance to Production. It and all older commits are already on Production, their work items are Resolved, Closed, Done or Completed, they are on Acceptance and their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000. A commit with a work item is only safe when every newer commit in the list with that work item is safe too.";
     badge.title = `${onTarget
       ? `Already on ${target.environment}, nothing to do.`
       : `Not yet on ${target.environment}: deploy this commit to release it.`}\n\n${rule}`;
