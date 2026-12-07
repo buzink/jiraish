@@ -11865,10 +11865,19 @@ function createLatestCommitRow(commit, safeShas, repository, entry) {
   } else {
     storyCell.textContent = "—";
     storyCell.className = "latest-commits-muted";
-    statusCell.textContent = commit.noStoryMarker ? "AB#0000" : commit.safeToDeploy ? "safeToDeploy" : "No work item";
-    statusCell.className = "latest-commits-muted";
-    if (commit.noStoryMarker) statusCell.title = "The commit or pull request title contains AB#0000: no work item needed, safe to release.";
-    else if (commit.safeToDeploy) statusCell.title = "The pull request has the label safeToDeploy: safe to deploy to the next environment.";
+    if (commit.noStoryMarker) {
+      // AB#0000 work (e.g. a version bump) needs no story; shown as a label like a work item state.
+      const status = document.createElement("span");
+      status.className = "card-state";
+      status.dataset.stateTone = "green";
+      status.textContent = "Bumped";
+      status.title = "The commit or pull request title contains AB#0000: no work item needed, safe to release.";
+      statusCell.append(status);
+    } else {
+      statusCell.textContent = commit.safeToDeploy ? "safeToDeploy" : "No work item";
+      statusCell.className = "latest-commits-muted";
+    }
+    if (commit.safeToDeploy && !commit.noStoryMarker) statusCell.title = "The pull request has the label safeToDeploy: safe to deploy to the next environment.";
     sprintCell.textContent = "—";
   }
   const environmentsCell = document.createElement("td");
