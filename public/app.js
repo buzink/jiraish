@@ -11459,7 +11459,8 @@ function latestSafeCommitSha(entry, target) {
     // Development, and to PRD only once the commit is on Acceptance.
     const safeByLabel = commit.safeToDeploy && !commit.workItems.length
       && (target === "acceptance" || (latestCommitEnvironments(entry, commit) || []).includes("Acceptance"));
-    if (safeByLabel) {
+    // AB#0000 in the commit or PR title marks work that needs no story: safe for every target.
+    if (safeByLabel || (commit.noStoryMarker && !commit.workItems.length)) {
       safeSha = commit.sha;
       continue;
     }
@@ -11484,6 +11485,12 @@ function latestSafeCommitStatus(entry, commit, target) {
 
 function latestSafeCommits(entry) {
   return Object.fromEntries(LATEST_SAFE_TARGETS.map(target => [target.key, latestSafeCommitSha(entry, target.key)]));
+}
+
+// "AB#0000" (any number of zeros) in a commit or pull request title means the change needs no
+// work item and is safe to release. azureBoardIdsFromText drops the 0, so the commit has no IDs.
+function hasNoStoryMarker(value) {
+  return /\bAB#0+\b/i.test(String(value || ""));
 }
 
 function githubPullHasLabel(pull, label) {
@@ -11542,6 +11549,7 @@ async function loadLatestCommitsPage(repository, page) {
       workItems: ids.map(id => itemsById.get(Number(id))).filter(Boolean),
       pulls: pulls.map(pull => ({ number: pull.number, title: pull.title || "", url: pull.html_url || `https://github.com/${repository}/pull/${pull.number}` })),
       safeToDeploy,
+      noStoryMarker: hasNoStoryMarker(String(commit.commit?.message || "").split("\n")[0]) || pulls.some(pull => hasNoStoryMarker(pull.title)),
       storyOverride: overridePulls.map(pull => pull.number)
     }))
   };
@@ -11787,8 +11795,8 @@ function createLatestCommitRow(commit, safeShas, repository, entry) {
     badge.classList.toggle("is-on-target", onTarget);
     badge.textContent = `${onTarget ? "✓" : "→"} ${target.short}`;
     const rule = target.key === "acceptance"
-      ? "Latest safe ACC: the newest commit that can go from Development to Acceptance. It and all older commits are already on Acceptance, their work items are Ready for release to accept, Test on acc or finished, or their pull request has the label safeToDeploy."
-      : "Latest safe PRD: the newest commit that can go from Acceptance to Production. It and all older commits are already on Production, their work items are Resolved, Closed, Done or Completed, or they are on Acceptance and their pull request has the label safeToDeploy.";
+      ? "Latest safe ACC: the newest commit that can go from Development to Acceptance. It and all older commits are already on Acceptance, their work items are Ready for release to accept, Test on acc or finished, their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000."
+      : "Latest safe PRD: the newest commit that can go from Acceptance to Production. It and all older commits are already on Production, their work items are Resolved, Closed, Done or Completed, they are on Acceptance and their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000.";
     badge.title = `${onTarget
       ? `Already on ${target.environment}, nothing to do.`
       : `Not yet on ${target.environment}: deploy this commit to release it.`}\n\n${rule}`;
@@ -11857,9 +11865,10 @@ function createLatestCommitRow(commit, safeShas, repository, entry) {
   } else {
     storyCell.textContent = "—";
     storyCell.className = "latest-commits-muted";
-    statusCell.textContent = commit.safeToDeploy ? "safeToDeploy" : "No work item";
+    statusCell.textContent = commit.noStoryMarker ? "AB#0000" : commit.safeToDeploy ? "safeToDeploy" : "No work item";
     statusCell.className = "latest-commits-muted";
-    if (commit.safeToDeploy) statusCell.title = "The pull request has the label safeToDeploy: safe to deploy to the next environment.";
+    if (commit.noStoryMarker) statusCell.title = "The commit or pull request title contains AB#0000: no work item needed, safe to release.";
+    else if (commit.safeToDeploy) statusCell.title = "The pull request has the label safeToDeploy: safe to deploy to the next environment.";
     sprintCell.textContent = "—";
   }
   const environmentsCell = document.createElement("td");
