@@ -11442,14 +11442,32 @@ function latestCommitWorkItemTested(item, target) {
     || (target === "acceptance" && /^(ready for release to accept(ance)?|test on acc(eptance)?)$/.test(value));
 }
 
+function latestCommitReversions(entry) {
+  const revertedIds = new Set();
+  const reversions = new Map();
+  // The list is newest first. A revert covers its own row and all older work for its stories,
+  // even across unrelated rows and pages; newer work for those stories keeps its normal rules.
+  for (const commit of entry.commits) {
+    const isRevert = /^revert\b/i.test(commit.message || "");
+    if (isRevert) commit.workItems.forEach(item => revertedIds.add(item.id));
+    reversions.set(commit.sha, {
+      isRevert,
+      workItemIds: new Set(commit.workItems.filter(item => revertedIds.has(item.id)).map(item => item.id))
+    });
+  }
+  return reversions;
+}
+
 // Newest commit for which it and every older commit are safe for the target. A commit that is
 // already on the target environment is always safe, whatever the state of its work items: it is
 // already there, so deploying it again changes nothing. Otherwise a commit with a work item is
 // safe when all its work items are tested for the target, and a commit without a (found) work
 // item blocks, since nothing records that it was tested. While the deployments are still
-// loading, no commit counts as on the target yet.
+// loading, no commit counts as on the target yet. Reverts and reverted story work bypass
+// the state and story-grouping rules; newer work for those stories does not.
 function latestSafeCommitSha(entry, target) {
   const { commits } = entry;
+  const reversions = latestCommitReversions(entry);
   const environment = LATEST_SAFE_TARGETS.find(candidate => candidate.key === target)?.environment;
   const onTarget = commit => (latestCommitEnvironments(entry, commit) || []).includes(environment);
   // Index of the oldest commit in the safe run; commits.length when there is none.
@@ -11461,12 +11479,12 @@ function latestSafeCommitSha(entry, target) {
     const safeByLabel = commit.safeToDeploy && !commit.workItems.length
       && (target === "acceptance" || (latestCommitEnvironments(entry, commit) || []).includes("Acceptance"));
     // AB#0000 in the commit or PR title marks work that needs no story: safe for every target.
-    if (safeByLabel || (commit.noStoryMarker && !commit.workItems.length)) {
+    if (reversions.get(commit.sha).isRevert || safeByLabel || (commit.noStoryMarker && !commit.workItems.length)) {
       safeFrom = index;
       continue;
     }
     if (!onTarget(commit) && !commit.workItems.length) break;
-    if (!onTarget(commit) && !commit.workItems.every(item => latestCommitWorkItemTested(item, target))) break;
+    if (!onTarget(commit) && !commit.workItems.every(item => reversions.get(commit.sha).workItemIds.has(item.id) || latestCommitWorkItemTested(item, target))) break;
     safeFrom = index;
   }
   // A work item's commits go together: a commit in the safe run whose work item also has a newer
@@ -11474,10 +11492,12 @@ function latestSafeCommitSha(entry, target) {
   // the target stay safe. Repeat, since a shorter run can leave more work items split.
   for (let changed = true; changed && safeFrom < commits.length;) {
     changed = false;
-    const unsafeIds = new Set(commits.slice(0, safeFrom).flatMap(commit => commit.workItems.map(item => item.id)));
+    const unsafeIds = new Set(commits.slice(0, safeFrom).flatMap(commit => commit.workItems
+      .filter(item => !reversions.get(commit.sha).workItemIds.has(item.id)).map(item => item.id)));
     for (let index = commits.length - 1; index >= safeFrom; index--) {
       const commit = commits[index];
-      if (onTarget(commit) || !commit.workItems.some(item => unsafeIds.has(item.id))) continue;
+      const reversion = reversions.get(commit.sha);
+      if (onTarget(commit) || reversion.isRevert || !commit.workItems.some(item => !reversion.workItemIds.has(item.id) && unsafeIds.has(item.id))) continue;
       safeFrom = index + 1;
       changed = true;
       break;
@@ -11783,7 +11803,7 @@ function createLatestCommitSprintLink(item) {
   return link;
 }
 
-function createLatestCommitRow(commit, safeShas, repository, entry) {
+function createLatestCommitRow(commit, safeShas, repository, entry, reversion) {
   const row = document.createElement("tr");
   const safeTargets = LATEST_SAFE_TARGETS.filter(target => commit.sha === safeShas[target.key]);
   row.classList.toggle("is-safe", safeTargets.length > 0);
@@ -11810,8 +11830,8 @@ function createLatestCommitRow(commit, safeShas, repository, entry) {
     badge.classList.toggle("is-on-target", onTarget);
     badge.textContent = `${onTarget ? "✓" : "→"} ${target.short}`;
     const rule = target.key === "acceptance"
-      ? "Latest safe ACC: the newest commit that can go from Development to Acceptance. It and all older commits are already on Acceptance, their work items are Ready for release to accept, Test on acc or finished, their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000. A commit with a work item is only safe when every newer commit in the list with that work item is safe too."
-      : "Latest safe PRD: the newest commit that can go from Acceptance to Production. It and all older commits are already on Production, their work items are Resolved, Closed, Done or Completed, they are on Acceptance and their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000. A commit with a work item is only safe when every newer commit in the list with that work item is safe too.";
+      ? "Latest safe ACC: the newest commit that can go from Development to Acceptance. It and all older commits are already on Acceptance, their work items are Ready for release to accept, Test on acc or finished, their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000. A revert and older commits for its stories count as safe. Other commits with a work item are only safe when every newer non-reverted commit in the list with that work item is safe too."
+      : "Latest safe PRD: the newest commit that can go from Acceptance to Production. It and all older commits are already on Production, their work items are Resolved, Closed, Done or Completed, they are on Acceptance and their pull request has the label safeToDeploy, or their commit or pull request title contains AB#0000. A revert and older commits for its stories count as safe. Other commits with a work item are only safe when every newer non-reverted commit in the list with that work item is safe too.";
     badge.title = `${onTarget
       ? `Already on ${target.environment}, nothing to do.`
       : `Not yet on ${target.environment}: deploy this commit to release it.`}\n\n${rule}`;
@@ -11867,8 +11887,10 @@ function createLatestCommitRow(commit, safeShas, repository, entry) {
       storyCell.append(link);
       const status = document.createElement("span");
       status.className = "card-state";
-      status.dataset.stateTone = stateTone(item.state);
-      status.textContent = item.state;
+      const reverted = reversion.isRevert || reversion.workItemIds.has(item.id);
+      status.dataset.stateTone = reverted ? "green" : stateTone(item.state);
+      status.textContent = reverted ? "Reverted" : item.state;
+      if (reverted) status.title = "A revert removed this story’s work: safe to release regardless of its current status.";
       statusCell.append(status);
     });
     const sprints = new Map();
@@ -11880,7 +11902,14 @@ function createLatestCommitRow(commit, safeShas, repository, entry) {
   } else {
     storyCell.textContent = "—";
     storyCell.className = "latest-commits-muted";
-    if (commit.noStoryMarker) {
+    if (reversion.isRevert) {
+      const status = document.createElement("span");
+      status.className = "card-state";
+      status.dataset.stateTone = "green";
+      status.textContent = "Reverted";
+      status.title = "This revert commit is safe to release.";
+      statusCell.append(status);
+    } else if (commit.noStoryMarker) {
       // AB#0000 work (e.g. a version bump) needs no story; shown as a label like a work item state.
       const status = document.createElement("span");
       status.className = "card-state";
@@ -12009,6 +12038,7 @@ function createLatestCommitsRepository(entry) {
   const section = document.createElement("section");
   section.className = "latest-commits-repository";
   const safeShas = latestSafeCommits(entry);
+  const reversions = latestCommitReversions(entry);
   const heading = document.createElement("div");
   heading.className = "latest-commits-repository-heading";
   const title = document.createElement("a");
@@ -12048,7 +12078,7 @@ function createLatestCommitsRepository(entry) {
     table.className = "latest-commits-table";
     table.innerHTML = '<thead><tr><th>Date</th><th>Commit</th><th>Build</th><th>PR</th><th>Story</th><th>Status</th><th>Sprint</th><th>Environments</th><th>User</th><th>Message</th><th><span class="sr-only">Actions</span></th></tr></thead>';
     const body = document.createElement("tbody");
-    body.append(...entry.commits.slice(0, entry.visible).map(commit => createLatestCommitRow(commit, safeShas, entry.repository, entry)));
+    body.append(...entry.commits.slice(0, entry.visible).map(commit => createLatestCommitRow(commit, safeShas, entry.repository, entry, reversions.get(commit.sha))));
     table.append(body);
     wrapper.append(table);
     section.append(wrapper);

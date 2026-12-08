@@ -328,7 +328,7 @@
             <div>
               <span class="release-readiness-kicker">Latest commits</span>
               <h2 id="latestCommitsTitle">Which commit is safe to release?</h2>
-              <p>The latest commits per repository. "Latest safe ACC" is the newest commit that can go from Development to Acceptance, "Latest safe PRD" the newest that can go from Acceptance to Production. Their badge reads "→ ACC" when the commit still has to be deployed there and "✓ ACC" when it is already there, so nothing needs to be done. A commit counts as safe when it is already on the target environment, whatever its work item says. Otherwise its work items must be Closed, Resolved, Done or Completed, and for ACC also Ready for release to accept or Test on acc; a commit without a work item that is not yet on the target blocks, unless its commit or pull request title contains AB#0000 (safe for ACC and PRD), or its pull request has the label safeToDeploy (safe for the next environment: ACC from Development, PRD once on Acceptance) or storyOverride (then the story named as AB#1234 in the PR comments counts as its work item).</p>
+              <p>Release the commit marked → ACC or → PRD; ✓ means it is already there. Reverted work counts as safe, while newer commits for the same story follow the usual release rules.</p>
             </div>
             <span id="latestCommitsStatus" class="release-readiness-status" aria-live="polite"></span>
           </header>
