@@ -17813,6 +17813,14 @@ els.clearFilters.addEventListener("click", async () => {
   renderCurrentView();
 });
 
+// Capture outside clicks before other controls can stop propagation or rerender menus.
+document.addEventListener("click", event => {
+  document.querySelectorAll(".filter-menu[open], .for-you-custom-tags-field details[open]").forEach(menu => {
+    if (!menu.contains(event.target)) menu.open = false;
+  });
+  if (!els.workItemTagsControl.contains(event.target)) closeWorkItemTagsMenu();
+}, true);
+
 document.addEventListener("click", event => {
   if (!els.mainNavigation.contains(event.target) && !els.mainMenuButton.contains(event.target)) closeMainMenu();
   if (!els.workItemActions.contains(event.target)) els.workItemActions.open = false;
@@ -17829,20 +17837,13 @@ document.addEventListener("click", event => {
   if (!els.descriptionMentionMenu.contains(event.target) && !els.descriptionEditor.contains(event.target)) closeMentionMenu("description");
   if (!els.commentMentionMenu.contains(event.target) && !els.commentComposerInput.contains(event.target)) closeMentionMenu("comment");
   if (!els.forYouPersonControl.contains(event.target)) closeForYouPersonMenu();
-  if (!els.forYouCustomTags.contains(event.target)) els.forYouCustomTags.open = false;
-  if (!els.githubPrRepositories.contains(event.target)) els.githubPrRepositories.open = false;
-  if (!els.githubPrAuthors.contains(event.target)) els.githubPrAuthors.open = false;
   if (!els.createWorkItemControl.contains(event.target)) closeCreateWorkItemMenu();
   if (!els.sprintTitleControl.contains(event.target)) closeSprintMenu();
   if (!els.boardGroupControl.contains(event.target)) els.boardGroupControl.open = false;
   if (!els.backlogFilterActions.contains(event.target)) els.backlogFilterActions.open = false;
   if (!els.workItemStateControl.contains(event.target)) closeWorkItemStateMenu();
   if (!els.workItemAssigneeControl.contains(event.target)) closeWorkItemAssigneeMenu();
-  if (!els.workItemTagsControl.contains(event.target)) closeWorkItemTagsMenu();
   if (![els.workItemPriorityControl, els.workItemPointsControl, els.workItemAreaControl, els.workItemIterationControl].some(control => control.contains(event.target))) closeWorkItemDetailFieldMenus();
-  document.querySelectorAll(".filter-menu[open]").forEach(menu => {
-    if (!menu.contains(event.target)) menu.removeAttribute("open");
-  });
 });
 
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
