@@ -1227,6 +1227,10 @@ a.work-item-release-environment:hover, a.work-item-release-environment:focus-vis
 [data-theme="dark"] .release-readiness-status a { color: #579dff; }
 .latest-commits-more { justify-self: start; }
 [data-theme="dark"] .latest-commits-table tr.is-safe td { background: #1c3329; }
+.latest-commits-table tbody tr:hover td, .latest-commits-table tr.is-story-hovered td { background: #e9f2ff; }
+.latest-commits-table tbody tr.is-safe:hover td, .latest-commits-table tr.is-safe.is-story-hovered td { background: #baf3db; }
+[data-theme="dark"] .latest-commits-table tbody tr:hover td, [data-theme="dark"] .latest-commits-table tr.is-story-hovered td { background: #1c3c66; }
+[data-theme="dark"] .latest-commits-table tbody tr.is-safe:hover td, [data-theme="dark"] .latest-commits-table tr.is-safe.is-story-hovered td { background: #164b35; }
 [data-theme="dark"] .latest-commits-safe-badge { border-color: #164b35; color: #7ee2b8; background: #164b35; }
 [data-theme="dark"] .latest-commits-safe-badge.is-on-target { border-color: #2a7a57; color: #7ee2b8; background: transparent; }
 [data-theme="dark"] .latest-commits-table a { color: #579dff; }

@@ -12078,7 +12078,27 @@ function createLatestCommitsRepository(entry) {
     table.className = "latest-commits-table";
     table.innerHTML = '<thead><tr><th>Date</th><th>Commit</th><th>Build</th><th>PR</th><th>Story</th><th>Status</th><th>Sprint</th><th>Environments</th><th>User</th><th>Message</th><th><span class="sr-only">Actions</span></th></tr></thead>';
     const body = document.createElement("tbody");
-    body.append(...entry.commits.slice(0, entry.visible).map(commit => createLatestCommitRow(commit, safeShas, entry.repository, entry, reversions.get(commit.sha))));
+    const visibleCommits = entry.commits.slice(0, entry.visible);
+    const rows = visibleCommits.map(commit => createLatestCommitRow(commit, safeShas, entry.repository, entry, reversions.get(commit.sha)));
+    const unsafeStoryIds = visibleCommits.map((commit, index) => {
+      const reversion = reversions.get(commit.sha);
+      if (reversion.isRevert) return new Set();
+      const unsafe = LATEST_SAFE_TARGETS.some(target => {
+        const safeIndex = entry.commits.findIndex(candidate => candidate.sha === safeShas[target.key]);
+        return (safeIndex < 0 || index < safeIndex)
+          && !(latestCommitEnvironments(entry, commit) || []).includes(target.environment);
+      });
+      return new Set(unsafe ? commit.workItems.filter(item => !reversion.workItemIds.has(item.id)).map(item => item.id) : []);
+    });
+    rows.forEach((row, index) => {
+      row.addEventListener("mouseenter", () => {
+        const storyIds = new Set(visibleCommits[index].workItems.map(item => item.id));
+        rows.forEach((candidate, candidateIndex) => candidate.classList.toggle("is-story-hovered",
+          candidateIndex !== index && [...unsafeStoryIds[candidateIndex]].some(id => storyIds.has(id))));
+      });
+      row.addEventListener("mouseleave", () => rows.forEach(candidate => candidate.classList.remove("is-story-hovered")));
+    });
+    body.append(...rows);
     table.append(body);
     wrapper.append(table);
     section.append(wrapper);
