@@ -676,6 +676,8 @@ const els = {
   workItemSystemInfoSection: document.querySelector("#workItemSystemInfoSection"),
   workItemSystemInfo: document.querySelector("#workItemSystemInfo"),
   systemInfoEditButton: document.querySelector("#systemInfoEditButton"),
+  workItemReleaseNotesSection: document.querySelector("#workItemReleaseNotesSection"),
+  workItemReleaseNotes: document.querySelector("#workItemReleaseNotes"),
   workItemAssignee: document.querySelector("#workItemAssignee"),
   workItemAssigneeControl: document.querySelector("#workItemAssigneeControl"),
   workItemAssigneeMenu: document.querySelector("#workItemAssigneeMenu"),
@@ -12907,6 +12909,7 @@ function normalizeWorkItemDetail(item) {
     acceptanceCriteriaHtml: fields["Microsoft.VSTS.Common.AcceptanceCriteria"] || "",
     reproStepsHtml: fields["Microsoft.VSTS.TCM.ReproSteps"] || "",
     systemInfoHtml: fields["Microsoft.VSTS.TCM.SystemInfo"] || "",
+    releaseNotesHtml: fields["Custom.ConfiguratieCMS"] || "",
     assignee: assigned?.displayName || assigned?.uniqueName || "",
     assigneeUniqueName: assigned?.uniqueName || assigned?.displayName || "",
     assigneeId: assigned?.id || "",
@@ -13436,6 +13439,14 @@ function renderWorkItemDetail(item, detail, loading = false, error = "") {
   }
   els.workItemSystemInfoSection.hidden = !bug;
   if (bug) setRichContent(els.workItemSystemInfo, detail?.systemInfoHtml, loading ? "Loading system information…" : "No system information added.");
+  els.workItemReleaseNotesSection.hidden = !userStory && !bug;
+  if (userStory || bug) {
+    setRichContent(
+      els.workItemReleaseNotes,
+      detail?.releaseNotesHtml,
+      loading ? "Loading configuration and release steps…" : "No configuration or release steps added."
+    );
+  }
   renderWorkItemAttachments(detail?.attachments || [], loading);
   renderWorkItemSubtasks(detail?.subtasks || [], detail?.subtasksError || "", item, loading);
   els.descriptionEditButton.disabled = loading;
