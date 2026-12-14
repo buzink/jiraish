@@ -38,6 +38,7 @@ const ACTIVE_DEFAULT_STATES = [
   "Test on dev"
 ];
 const STORY_POINT_OPTIONS = [1, 2, 3, 5, 8, 13, 21];
+const SPRINT_ITEM_TYPES = new Set(["user story", "product backlog item", "requirement", "bug"]);
 const DEFAULT_MAPPING = {
   New: "todo",
   Proposed: "hidden",
@@ -1507,11 +1508,15 @@ async function fetchIterationStories(team, iteration) {
       const result = await azure(`/_apis/wit/workitems?ids=${chunk.join(",")}&fields=${encodeURIComponent(fields)}&api-version=7.1`);
       items.push(...(result.value || []));
     }
-    const stories = items.map(normalizeWorkItem).map(story => ({
-      ...story,
-      iterationId: iteration.id,
-      iterationName: iteration.name
-    }));
+    const sprintPath = String(iteration.path || "").toLocaleLowerCase("en");
+    const stories = items.map(normalizeWorkItem)
+      .filter(story => SPRINT_ITEM_TYPES.has(String(story.type || "").toLocaleLowerCase("en")))
+      .filter(story => sprintPath && String(story.iterationPath || "").toLocaleLowerCase("en") === sprintPath)
+      .map(story => ({
+        ...story,
+        iterationId: iteration.id,
+        iterationName: iteration.name
+      }));
     await loadParentDetails(stories);
     state.iterationStoriesCache.set(iteration.id, stories);
     return stories;
@@ -4508,8 +4513,6 @@ function rerenderSprintReviewAnalyticsSlide() {
   if (state.reviewSlides?.[state.reviewSlide]?.analytics) showSprintReviewSlide(state.reviewSlide);
 }
 
-const SPRINT_REVIEW_TYPES = new Set(["user story", "product backlog item", "requirement", "bug"]);
-
 function sprintReviewTitle(iteration) {
   const number = sprintRouteValue(iteration);
   return /^\d+$/.test(number) ? `Sprint ${number}` : iteration?.name || "Sprint";
@@ -4533,7 +4536,7 @@ function sprintReviewItems(stories, { demoOnly = false } = {}) {
   // Unassigned items go last in the demo table.
   const byPerson = (a, b) => (!a.assignee - !b.assignee) || a.assignee.localeCompare(b.assignee, "en", { sensitivity: "base" });
   return stories
-    .filter(item => SPRINT_REVIEW_TYPES.has(String(item.type || "").toLocaleLowerCase("en")))
+    .filter(item => SPRINT_ITEM_TYPES.has(String(item.type || "").toLocaleLowerCase("en")))
     .filter(item => String(item.state || "").toLocaleLowerCase("en") !== "removed")
     .filter(item => !demoOnly || sprintReviewIsDemo(item))
     .sort(demoOnly
