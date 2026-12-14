@@ -800,6 +800,7 @@ const mentionState = {
 };
 
 const mobileLayoutQuery = matchMedia("(max-width: 560px)");
+const backlogCollapseQuery = matchMedia("(max-width: 1372px)");
 
 function setMainMenuOpen(open) {
   els.mainMenuButton.setAttribute("aria-expanded", String(open));
@@ -826,6 +827,10 @@ function toggleMobileDisclosure(button, content) {
   setMobileDisclosure(button, content, button.getAttribute("aria-expanded") !== "true");
 }
 
+function applyBacklogSidebarDisclosure(collapsed) {
+  setMobileDisclosure(els.backlogHierarchyToggle, els.backlogSidebar, !collapsed);
+}
+
 function applyMobileDisclosures(mobile) {
   closeMainMenu();
   const expanded = !mobile;
@@ -833,7 +838,6 @@ function applyMobileDisclosures(mobile) {
     [els.filterPanelToggle, els.filterPanelBody],
     [els.forYouCustomFiltersToggle, els.forYouCustomFiltersBody],
     [els.githubPrFiltersToggle, els.githubPrFiltersBody],
-    [els.backlogHierarchyToggle, els.backlogSidebar],
     [els.wikiNavigationToggle, els.wikiSidebar]
   ]) setMobileDisclosure(button, content, expanded);
   if (mobile) {
@@ -7100,7 +7104,7 @@ function selectBacklogFeature(feature) {
   const alreadySelected = state.filters.feature.size === 1 && state.filters.feature.has(label);
   state.filters.feature.clear();
   if (!alreadySelected) state.filters.feature.add(label);
-  if (mobileLayoutQuery.matches) setMobileDisclosure(els.backlogHierarchyToggle, els.backlogSidebar, false);
+  if (backlogCollapseQuery.matches) setMobileDisclosure(els.backlogHierarchyToggle, els.backlogSidebar, false);
   renderBacklog();
 }
 
@@ -18317,7 +18321,7 @@ els.wikiSearch.addEventListener("input", event => {
 });
 els.backlogShowAllFeatures.addEventListener("click", () => {
   state.filters.feature.clear();
-  if (mobileLayoutQuery.matches) setMobileDisclosure(els.backlogHierarchyToggle, els.backlogSidebar, false);
+  if (backlogCollapseQuery.matches) setMobileDisclosure(els.backlogHierarchyToggle, els.backlogSidebar, false);
   renderBacklog();
 });
 els.refresh.addEventListener("click", () => {
@@ -18415,6 +18419,7 @@ systemTheme.addEventListener?.("change", event => {
   if (!localStorage.getItem(STORAGE.theme)) applyTheme(event.matches ? "dark" : "light");
 });
 mobileLayoutQuery.addEventListener?.("change", event => applyMobileDisclosures(event.matches));
+backlogCollapseQuery.addEventListener?.("change", event => applyBacklogSidebarDisclosure(event.matches));
 function scheduleAppHistoryNavigation() {
   window.clearTimeout(state.routeNavigationTimer);
   state.routeNavigationTimer = window.setTimeout(() => {
@@ -18478,6 +18483,7 @@ window.addEventListener("hashchange", scheduleAppHistoryNavigation);
 
 applyTheme(document.documentElement.dataset.theme || "light");
 applyMobileDisclosures(mobileLayoutQuery.matches);
+applyBacklogSidebarDisclosure(backlogCollapseQuery.matches);
 const initialAppRoute = parseAppRoute();
 primeAppRouteState(initialAppRoute);
 restoreAnalyticsToken();
