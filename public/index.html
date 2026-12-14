@@ -17,7 +17,7 @@
         document.querySelector('meta[name="theme-color"]').content = useDarkTheme ? "#0c1524" : "#0747a6";
       } catch { document.documentElement.dataset.theme = "light"; }
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261208-commit-hover-2" />
+    <link rel="stylesheet" href="styles.css?v=20261214-release-help-2" />
   </head>
   <body>
     <a class="skip-link" href="#board">Skip to the sprint board</a>
@@ -327,8 +327,24 @@
           <header class="release-readiness-heading">
             <div>
               <span class="release-readiness-kicker">Latest commits</span>
-              <h2 id="latestCommitsTitle">Which commit is safe to release?</h2>
-              <p>Release the commit marked → ACC or → PRD; ✓ means it is already there. Reverted work counts as safe, while newer commits for the same story follow the usual release rules.</p>
+              <h2 id="latestCommitsTitle">Which commit is safe to release? <button id="latestCommitsHelpButton" class="latest-commits-help-button" type="button" popovertarget="latestCommitsHelp" aria-label="Explain release safety" aria-haspopup="dialog" title="Release safety help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4" /><circle class="latest-commits-help-dot" cx="12" cy="16.5" r="1" /></svg></button></h2>
+              <div id="latestCommitsHelp" class="latest-commits-help" popover="auto" role="dialog" aria-labelledby="latestCommitsHelpTitle">
+                <header>
+                  <h3 id="latestCommitsHelpTitle">Release safety</h3>
+                  <button class="latest-commits-help-close" type="button" popovertarget="latestCommitsHelp" popovertargetaction="hide" aria-label="Close release help">×</button>
+                </header>
+                <ul>
+                  <li><strong>The list:</strong> newest commits first, with builds, PRs, stories and deployed environments.</li>
+                  <li><strong>→ ACC / → PRD:</strong> the newest safe commit, including all older listed commits. <strong>✓:</strong> already deployed.</li>
+                  <li><strong>Safety:</strong> already deployed or reverted work is safe. Other work follows story status; newer commits for the same story must also be safe.</li>
+                </ul>
+                <h4>Only without a linked story</h4>
+                <ul>
+                  <li><code>safeToDeploy</code> PR label: allow the next environment (ACC before PRD).</li>
+                  <li><code>storyOverride</code> PR label: add <code>AB#1234</code> numbers in a regular PR conversation comment to use those stories’ statuses.</li>
+                  <li><code>AB#0000</code> in the commit or PR title: safe for both environments.</li>
+                </ul>
+              </div>
             </div>
             <span id="latestCommitsStatus" class="release-readiness-status" aria-live="polite"></span>
           </header>
@@ -340,35 +356,6 @@
             </details>
           </div>
           <div id="latestCommitsList" class="latest-commits-list"></div>
-        </section>
-        <section class="release-readiness" aria-labelledby="releaseReadinessTitle">
-          <header class="release-readiness-heading">
-            <div>
-              <span class="release-readiness-kicker">Release readiness</span>
-              <h2 id="releaseReadinessTitle">What would move with the next release?</h2>
-              <p>Stories and bugs in the latest successful deployment on one environment, but not yet in the next environment.</p>
-            </div>
-            <span id="releaseReadinessStatus" class="release-readiness-status" aria-live="polite"></span>
-          </header>
-          <div id="releaseReadinessNotice" class="release-readiness-notice" hidden></div>
-          <div class="release-readiness-grid">
-            <article class="release-readiness-lane">
-              <header>
-                <div><span class="release-tier development">DEV</span><div><h3>Development → Acceptance</h3><p>Present on Development, not yet on Acceptance</p></div></div>
-                <span id="developmentReadinessCount" class="count">0</span>
-              </header>
-              <div id="developmentReadinessSummary" class="release-readiness-summary"></div>
-              <div id="developmentReadinessList" class="release-readiness-list"></div>
-            </article>
-            <article class="release-readiness-lane">
-              <header>
-                <div><span class="release-tier acceptance">ACC</span><div><h3>Acceptance → Production</h3><p>Present on Acceptance, not yet on Production</p></div></div>
-                <span id="acceptanceReadinessCount" class="count">0</span>
-              </header>
-              <div id="acceptanceReadinessSummary" class="release-readiness-summary"></div>
-              <div id="acceptanceReadinessList" class="release-readiness-list"></div>
-            </article>
-          </div>
         </section>
         <div class="release-debug-grid">
           <section class="release-debug-panel" aria-labelledby="classicReleasesTitle">
@@ -1321,6 +1308,6 @@
 
     <div id="boardDragLiveRegion" class="sr-only" role="status" aria-live="assertive" aria-atomic="true"></div>
 
-    <script src="app.js?v=20261214-sprint-items" defer></script>
+    <script src="app.js?v=20261214-release-help-2" defer></script>
   </body>
 </html>

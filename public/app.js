@@ -222,13 +222,6 @@ const state = {
     classicReleaseDetailsPromise: null
   },
   releaseReadiness: {
-    development: [],
-    acceptance: [],
-    warnings: [],
-    error: "",
-    loaded: false,
-    requestToken: 0,
-    githubComparisons: new Map(),
     githubRepositoryMatches: new Map(),
     githubCommitPulls: new Map(),
     githubPullCommentIds: new Map()
@@ -405,20 +398,14 @@ const els = {
   roadmapEpicChoices: document.querySelector("#roadmapEpicChoices"),
   roadmapEpicError: document.querySelector("#roadmapEpicError"),
   releasesRefresh: document.querySelector("#releasesRefresh"),
-  releaseReadinessStatus: document.querySelector("#releaseReadinessStatus"),
-  releaseReadinessNotice: document.querySelector("#releaseReadinessNotice"),
-  developmentReadinessCount: document.querySelector("#developmentReadinessCount"),
-  developmentReadinessSummary: document.querySelector("#developmentReadinessSummary"),
-  developmentReadinessList: document.querySelector("#developmentReadinessList"),
   latestCommitsStatus: document.querySelector("#latestCommitsStatus"),
+  latestCommitsHelpButton: document.querySelector("#latestCommitsHelpButton"),
+  latestCommitsHelp: document.querySelector("#latestCommitsHelp"),
   latestCommitMenu: document.querySelector("#latestCommitMenu"),
   latestCommitsFilter: document.querySelector("#latestCommitsFilter"),
   latestCommitsFilterSummary: document.querySelector("#latestCommitsFilterSummary"),
   latestCommitsFilterOptions: document.querySelector("#latestCommitsFilterOptions"),
   latestCommitsList: document.querySelector("#latestCommitsList"),
-  acceptanceReadinessCount: document.querySelector("#acceptanceReadinessCount"),
-  acceptanceReadinessSummary: document.querySelector("#acceptanceReadinessSummary"),
-  acceptanceReadinessList: document.querySelector("#acceptanceReadinessList"),
   classicReleasesCount: document.querySelector("#classicReleasesCount"),
   classicReleasesStatus: document.querySelector("#classicReleasesStatus"),
   classicReleasesList: document.querySelector("#classicReleasesList"),
@@ -9499,10 +9486,6 @@ function syncWorkItemAcrossViews(source) {
     ...[...(state.roadmapData.cells?.values() || [])].flatMap(entries =>
       [...entries.values()].flatMap(entry => [entry.feature, ...(entry.stories || [])]))
   ] : [];
-  const readinessItems = [
-    ...(state.releaseReadiness.development || []),
-    ...(state.releaseReadiness.acceptance || [])
-  ].flatMap(group => group.items || []);
   const items = [
     ...state.stories,
     ...state.backlogItems,
@@ -9518,8 +9501,7 @@ function syncWorkItemAcrossViews(source) {
     ...state.globalSearchResults,
     ...state.roadmapPortfolioFeatures,
     ...state.roadmapPortfolioEpics,
-    ...roadmapItems,
-    ...readinessItems
+    ...roadmapItems
   ].filter(item => item && Number(item.id) === Number(source.id));
   items.forEach(item => {
     fields.forEach(field => {
@@ -11292,24 +11274,6 @@ async function configuredRepositoryForBuild(build, configuredRepositories) {
   return request;
 }
 
-function azureWorkItemIds(result) {
-  return (result?.value || []).map(reference => Number(reference.id || String(reference.url || "").split("/").pop())).filter(Boolean);
-}
-
-async function workItemsBetweenBuilds(fromSnapshot, targetSnapshot) {
-  if (targetSnapshot?.buildId === fromSnapshot.buildId) return new Set();
-  try {
-    if (targetSnapshot?.buildId) {
-      const result = await azure(`/_apis/build/workitems?fromBuildId=${targetSnapshot.buildId}&toBuildId=${fromSnapshot.buildId}&$top=1000&api-version=7.1`);
-      return new Set(azureWorkItemIds(result));
-    }
-    return new Set(await yamlBuildWorkItemIds(fromSnapshot.buildId));
-  } catch (error) {
-    const ids = await yamlBuildWorkItemIds(fromSnapshot.buildId);
-    return new Set(ids);
-  }
-}
-
 function azureBoardIdsFromText(value) {
   return [...String(value || "").matchAll(/\bAB#(\d+)\b/gi)].map(match => Number(match[1])).filter(Boolean);
 }
@@ -11339,99 +11303,24 @@ async function githubCommitWorkItemIds(repository, commit) {
   return { ids, pulls, hasPulls };
 }
 
-async function githubWorkItemsBetweenBuilds(fromSnapshot, targetSnapshot, configuredRepositories) {
-  if (!state.githubToken || !targetSnapshot?.commit || !fromSnapshot.commit || targetSnapshot.commit === fromSnapshot.commit) {
-    return { ids: new Set(), unlinked: [], warning: "" };
-  }
-  const repository = await configuredRepositoryForBuild(fromSnapshot.build, configuredRepositories);
-  if (!repository) return { ids: new Set(), unlinked: [], warning: "The deployed commit could not be matched to one of the selected GitHub repositories." };
-  const cacheKey = `${repository}:${targetSnapshot.commit}:${fromSnapshot.commit}`.toLocaleLowerCase("en");
-  if (state.releaseReadiness.githubComparisons.has(cacheKey)) return state.releaseReadiness.githubComparisons.get(cacheKey);
-  const request = (async () => {
-    const [owner, name] = repository.split("/");
-    try {
-      const comparison = await github(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/compare/${encodeURIComponent(targetSnapshot.commit)}...${encodeURIComponent(fromSnapshot.commit)}?per_page=100`);
-      const commits = comparison.commits || [];
-      const ids = new Set();
-      const unlinked = new Map();
-      await mapWithConcurrency(commits, 4, async commit => {
-        const { ids: commitIds, pulls, hasPulls } = await githubCommitWorkItemIds(repository, commit);
-        commitIds.forEach(id => ids.add(id));
-        if (commitIds.length) return;
-        if (hasPulls) {
-          pulls.forEach(pull => {
-            const key = `pr:${repository}#${pull.number}`.toLocaleLowerCase("en");
-            if (!unlinked.has(key)) unlinked.set(key, {
-              key,
-              kind: "pull",
-              repository,
-              number: Number(pull.number),
-              title: pull.title || `Pull request #${pull.number}`,
-              author: pull.user?.login || "",
-              state: pull.merged_at ? "merged" : pull.state || "",
-              url: pull.html_url || `https://github.com/${repository}/pull/${pull.number}`
-            });
-          });
-          return;
-        }
-        const key = `commit:${repository}@${commit.sha}`.toLocaleLowerCase("en");
-        unlinked.set(key, {
-          key,
-          kind: "commit",
-          repository,
-          sha: commit.sha,
-          title: String(commit.commit?.message || "").split("\n")[0] || commit.sha.slice(0, 8),
-          author: commit.author?.login || commit.commit?.author?.name || "",
-          state: "",
-          url: commit.html_url || `https://github.com/${repository}/commit/${commit.sha}`
-        });
-      });
-      return { ids, unlinked: [...unlinked.values()].sort((a, b) => (b.number || 0) - (a.number || 0)), warning: comparison.status === "diverged" ? "The Git branches have diverged; verify this comparison." : "" };
-    } catch (error) {
-      return { ids: new Set(), unlinked: [], warning: `GitHub comparison failed: ${error.message}` };
-    }
-  })();
-  state.releaseReadiness.githubComparisons.set(cacheKey, request);
-  return request;
-}
-
-function readinessState(item, lane) {
-  // Only explicit states count: "Test on dev" means the item still has to be tested there.
-  const value = String(item.state || "").trim().toLocaleLowerCase("en");
-  const ready = /^(closed|resolved|done|completed)$/.test(value)
-    || (lane === "development" && /^ready for release to accept(ance)?$/.test(value));
-  return { ready, label: ready ? "Ready" : "Needs attention" };
-}
-
-async function compareReadinessLane(snapshots, fromTier, targetTier, configuredRepositories) {
-  const fromSnapshots = [...snapshots.values()].filter(snapshot => snapshot.tier === fromTier);
-  const groups = await mapWithConcurrency(fromSnapshots, 4, async fromSnapshot => {
-    const targetSnapshot = snapshots.get(`${targetTier}:${fromSnapshot.pipelineKey}`) || null;
-    const [azureIds, githubResult] = await Promise.all([
-      workItemsBetweenBuilds(fromSnapshot, targetSnapshot),
-      githubWorkItemsBetweenBuilds(fromSnapshot, targetSnapshot, configuredRepositories)
-    ]);
-    const ids = new Set([...azureIds, ...githubResult.ids]);
-    const fetchedItems = ids.size ? await fetchWorkItems([...ids]) : [];
-    const items = fetchedItems.filter(item => /^(user story|bug|product backlog item)$/i.test(item.type));
-    return {
-      pipelineKey: fromSnapshot.pipelineKey,
-      pipelineName: fromSnapshot.pipelineName,
-      sourceType: fromSnapshot.sourceType,
-      repository: fromSnapshot.repository,
-      fromSnapshot,
-      targetSnapshot,
-      items,
-      unlinked: githubResult.unlinked,
-      warning: githubResult.warning || (!targetSnapshot ? `No successful ${targetTier} deployment was found for this pipeline.` : "")
-    };
-  });
-  return groups.filter(group => group.items.length || group.unlinked.length || group.warning)
-    .sort((a, b) => a.pipelineName.localeCompare(b.pipelineName, "en", { sensitivity: "base" }));
-}
-
 const LATEST_COMMITS_PAGE_SIZE = 30;
 const LATEST_COMMITS_VISIBLE_STEP = 10;
+
+function positionLatestCommitsHelp() {
+  const help = els.latestCommitsHelp;
+  if (!help.matches(":popover-open")) return;
+  const anchor = els.latestCommitsHelpButton.getBoundingClientRect();
+  const width = help.offsetWidth;
+  const height = help.offsetHeight;
+  const gap = 8;
+  const margin = 16;
+  const viewportWidth = document.documentElement.clientWidth;
+  const viewportHeight = window.innerHeight;
+  const below = anchor.bottom + gap;
+  const top = below + height <= viewportHeight - margin ? below : anchor.top - gap - height;
+  help.style.left = `${Math.max(margin, Math.min(anchor.left, viewportWidth - width - margin))}px`;
+  help.style.top = `${Math.max(margin, Math.min(top, viewportHeight - height - margin))}px`;
+}
 
 // Development → Acceptance and Acceptance → Production each have their own latest safe commit.
 const LATEST_SAFE_TARGETS = [
@@ -12174,130 +12063,6 @@ function renderLatestCommits() {
     .map(createLatestCommitsRepository));
 }
 
-async function loadReleaseReadiness() {
-  const { tiers: snapshots, warnings: snapshotWarnings } = await loadReadinessSnapshots();
-  const warnings = [...snapshotWarnings];
-  if (!state.githubToken) warnings.push("Add a GitHub API key to also resolve AB# references from GitHub commits and pull requests.");
-  const configuredRepositories = state.githubToken ? await configuredGithubRepositories().catch(() => []) : [];
-  const [development, acceptance] = await Promise.all([
-    compareReadinessLane(snapshots, "development", "acceptance", configuredRepositories),
-    compareReadinessLane(snapshots, "acceptance", "production", configuredRepositories)
-  ]);
-  return { development, acceptance, warnings };
-}
-
-function createReadinessWorkItem(item, lane) {
-  const status = readinessState(item, lane);
-  const link = document.createElement("a");
-  link.className = "release-readiness-item";
-  link.href = workItemWebUrl(item.id);
-  link.dataset.itemType = String(item.type || "").toLocaleLowerCase("en");
-  link.innerHTML = `
-    <span class="release-readiness-type" aria-hidden="true">${item.type === "Bug" ? "B" : "S"}</span>
-    <span class="release-readiness-item-body"><strong>${escapeHtml(workItemKey(item.id))} ${escapeHtml(item.title)}</strong><small>${escapeHtml(item.state)} · ${escapeHtml(item.type)}</small></span>
-    <span class="release-readiness-badge" data-tone="${status.ready ? "ready" : "attention"}">${status.label}</span>`;
-  link.addEventListener("click", event => {
-    event.preventDefault();
-    showWorkItem(item);
-  });
-  return link;
-}
-
-function createReadinessUnlinkedChange(change) {
-  const link = document.createElement("a");
-  link.className = "release-readiness-item release-readiness-change";
-  link.href = change.url;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  link.dataset.itemType = change.kind === "pull" ? "pull-request" : "commit";
-  const label = change.kind === "pull" ? `#${change.number}` : change.sha.slice(0, 8);
-  const kind = change.kind === "pull" ? "Pull request" : "Commit";
-  const metadata = [
-    kind,
-    change.state ? change.state[0].toLocaleUpperCase("en") + change.state.slice(1) : "",
-    change.author,
-    "No linked work item"
-  ].filter(Boolean).join(" · ");
-  link.innerHTML = `
-    <span class="release-readiness-type" aria-hidden="true">${change.kind === "pull" ? "PR" : "C"}</span>
-    <span class="release-readiness-item-body"><strong>${escapeHtml(label)} ${escapeHtml(change.title)}</strong><small>${escapeHtml(metadata)} · Opens on GitHub ↗</small></span>
-    <span class="release-readiness-badge" data-tone="attention">Needs attention</span>`;
-  link.title = `${kind} without an Azure DevOps work item. It cannot be tracked as tested, so it always needs attention.`;
-  return link;
-}
-
-function createReadinessPipeline(group, lane) {
-  const section = document.createElement("section");
-  section.className = "release-readiness-pipeline";
-  const heading = document.createElement("div");
-  heading.className = "release-readiness-pipeline-heading";
-  const buildRange = group.targetSnapshot
-    ? `${group.targetSnapshot.build?.buildNumber || `#${group.targetSnapshot.buildId}`} → ${group.fromSnapshot.build?.buildNumber || `#${group.fromSnapshot.buildId}`}`
-    : `up to ${group.fromSnapshot.build?.buildNumber || `#${group.fromSnapshot.buildId}`}`;
-  heading.innerHTML = `<strong>${escapeHtml(group.pipelineName)}</strong><small>${escapeHtml(group.sourceType)} · ${escapeHtml(group.repository)} · ${escapeHtml(buildRange)}</small>`;
-  section.append(heading, ...group.items.map(item => createReadinessWorkItem(item, lane)));
-  if (group.unlinked.length) {
-    const subheading = document.createElement("div");
-    subheading.className = "release-readiness-subheading";
-    subheading.textContent = "Changes without a work item";
-    section.append(subheading, ...group.unlinked.map(createReadinessUnlinkedChange));
-  }
-  if (group.warning) {
-    const warning = document.createElement("div");
-    warning.className = "release-readiness-unresolved";
-    warning.textContent = group.warning;
-    section.append(warning);
-  }
-  return section;
-}
-
-function renderReadinessLane(lane, groups, loading = false) {
-  const count = lane === "development" ? els.developmentReadinessCount : els.acceptanceReadinessCount;
-  const summary = lane === "development" ? els.developmentReadinessSummary : els.acceptanceReadinessSummary;
-  const list = lane === "development" ? els.developmentReadinessList : els.acceptanceReadinessList;
-  const uniqueItems = new Map(groups.flatMap(group => group.items).map(item => [Number(item.id), item]));
-  const uniqueChanges = new Set(groups.flatMap(group => group.unlinked || []).map(change => change.key));
-  count.textContent = String(uniqueItems.size + uniqueChanges.size);
-  if (loading) {
-    summary.textContent = "Comparing successful deployments…";
-    list.replaceChildren(...Array.from({ length: 2 }, () => {
-      const skeleton = document.createElement("div");
-      skeleton.className = "comment-skeleton release-debug-skeleton";
-      return skeleton;
-    }));
-    return;
-  }
-  const statuses = [...uniqueItems.values()].map(item => readinessState(item, lane));
-  const ready = statuses.filter(status => status.ready).length;
-  const attention = statuses.length - ready + uniqueChanges.size;
-  const changeNote = uniqueChanges.size
-    ? `<span>·</span><span>${uniqueChanges.size} change${uniqueChanges.size === 1 ? "" : "s"} without a work item</span>`
-    : "";
-  summary.innerHTML = uniqueItems.size || uniqueChanges.size
-    ? `<strong>${ready} ready</strong><span>·</span><strong>${attention} need attention</strong>${changeNote}<span>Based on the current Azure DevOps state</span>`
-    : "No linked stories or bugs found between these environments.";
-  if (!groups.length) {
-    const empty = document.createElement("div");
-    empty.className = "release-readiness-empty";
-    empty.textContent = "No releasable difference was found. Pipelines without recognizable environment names are not included.";
-    list.replaceChildren(empty);
-    return;
-  }
-  list.replaceChildren(...groups.map(group => createReadinessPipeline(group, lane)));
-}
-
-function renderReleaseReadiness(loading = false) {
-  const readiness = state.releaseReadiness;
-  els.releaseReadinessStatus.classList.toggle("is-error", Boolean(readiness.error));
-  els.releaseReadinessStatus.textContent = loading ? "Loading…" : readiness.error || (readiness.loaded ? `Checked ${new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date())}` : "");
-  const notices = [...readiness.warnings];
-  if (readiness.error) notices.unshift(readiness.error);
-  els.releaseReadinessNotice.hidden = !notices.length;
-  els.releaseReadinessNotice.textContent = notices.join(" ");
-  renderReadinessLane("development", readiness.development, loading);
-  renderReadinessLane("acceptance", readiness.acceptance, loading);
-}
-
 function releaseDebugElements(key) {
   const values = {
     classic: [els.classicReleasesCount, els.classicReleasesStatus, els.classicReleasesList],
@@ -12328,7 +12093,6 @@ function renderReleaseDebugSection(key, loading = false) {
 
 function renderReleaseDebugPage() {
   ["classic", "yamlRuns", "yamlDeployments"].forEach(key => renderReleaseDebugSection(key));
-  renderReleaseReadiness();
 }
 
 async function loadReleaseDebugPage(force = false) {
@@ -12336,7 +12100,7 @@ async function loadReleaseDebugPage(force = false) {
     showConnection();
     return;
   }
-  if (state.releaseDebug.loaded && state.releaseReadiness.loaded && !force) {
+  if (state.releaseDebug.loaded && !force) {
     renderReleaseDebugPage();
     renderLatestCommits();
     return;
@@ -12346,7 +12110,6 @@ async function loadReleaseDebugPage(force = false) {
   state.releaseDebug.classicReleaseDetailsPromise = null;
   state.releaseReadiness.snapshotsPromise = null;
   if (force) {
-    state.releaseReadiness.githubComparisons.clear();
     state.releaseReadiness.githubRepositoryMatches.clear();
     state.releaseReadiness.githubCommitPulls.clear();
     state.releaseReadiness.githubPullCommentIds.clear();
@@ -12362,33 +12125,7 @@ async function loadReleaseDebugPage(force = false) {
     delete state.releaseDebug.errors[source.key];
     renderReleaseDebugSection(source.key, true);
   });
-  state.releaseReadiness.development = [];
-  state.releaseReadiness.acceptance = [];
-  state.releaseReadiness.warnings = [];
-  state.releaseReadiness.error = "";
-  state.releaseReadiness.loaded = false;
-  renderReleaseReadiness(true);
   els.releasesRefresh.disabled = true;
-  const readinessPromise = (async () => {
-    try {
-      const readiness = await loadReleaseReadiness();
-      if (requestToken !== state.releaseDebug.requestToken) return;
-      state.releaseReadiness.development = readiness.development;
-      state.releaseReadiness.acceptance = readiness.acceptance;
-      state.releaseReadiness.warnings = readiness.warnings;
-      state.releaseReadiness.error = "";
-    } catch (error) {
-      if (requestToken !== state.releaseDebug.requestToken) return;
-      console.error(error);
-      state.releaseReadiness.development = [];
-      state.releaseReadiness.acceptance = [];
-      state.releaseReadiness.error = error.message || "Release readiness could not be loaded.";
-    }
-    if (requestToken === state.releaseDebug.requestToken) {
-      state.releaseReadiness.loaded = true;
-      renderReleaseReadiness();
-    }
-  })();
   await Promise.all([...sources.map(async source => {
     try {
       const deployments = await source.load();
@@ -12402,7 +12139,7 @@ async function loadReleaseDebugPage(force = false) {
       state.releaseDebug.errors[source.key] = error.message || "This release source could not be loaded.";
     }
     if (requestToken === state.releaseDebug.requestToken) renderReleaseDebugSection(source.key);
-  }), readinessPromise, latestCommitsPromise]);
+  }), latestCommitsPromise]);
   if (requestToken !== state.releaseDebug.requestToken) return;
   state.releaseDebug.loaded = true;
   els.releasesRefresh.disabled = false;
@@ -16331,13 +16068,6 @@ function renderEmptyBoard() {
   state.releaseDebug.requestToken++;
   state.releaseDebug.environmentsPromise = null;
   state.releaseDebug.classicReleaseDetailsPromise = null;
-  state.releaseReadiness.development = [];
-  state.releaseReadiness.acceptance = [];
-  state.releaseReadiness.warnings = [];
-  state.releaseReadiness.error = "";
-  state.releaseReadiness.loaded = false;
-  state.releaseReadiness.requestToken++;
-  state.releaseReadiness.githubComparisons.clear();
   state.releaseReadiness.githubRepositoryMatches.clear();
   state.workItemYamlReferencesCache.clear();
   state.workItemYamlDiscoveryErrors.clear();
@@ -16916,13 +16646,6 @@ function applyConnectionSettings() {
   state.releaseDebug.requestToken++;
   state.releaseDebug.environmentsPromise = null;
   state.releaseDebug.classicReleaseDetailsPromise = null;
-  state.releaseReadiness.development = [];
-  state.releaseReadiness.acceptance = [];
-  state.releaseReadiness.warnings = [];
-  state.releaseReadiness.error = "";
-  state.releaseReadiness.loaded = false;
-  state.releaseReadiness.requestToken++;
-  state.releaseReadiness.githubComparisons.clear();
   state.releaseReadiness.githubRepositoryMatches.clear();
   localStorage.setItem(STORAGE.url, state.orgUrl);
   localStorage.setItem(STORAGE.pat, state.pat);
@@ -16933,6 +16656,7 @@ function applyConnectionSettings() {
 function applyGithubConnectionSettings() {
   const githubToken = els.githubToken.value.trim();
   if (githubToken !== state.githubToken) {
+    state.releaseDebug.loaded = false;
     state.githubPullRequests = [];
     state.githubPullRequestsKey = "";
     state.githubPullRequestsError = "";
@@ -16944,8 +16668,6 @@ function applyGithubConnectionSettings() {
     state.githubWorkItemPullRequestsCache.clear();
     state.githubWorkItemPullRequestsErrors.clear();
     state.githubWorkItemPullRequestsRequestTokens.clear();
-    state.releaseReadiness.loaded = false;
-    state.releaseReadiness.githubComparisons.clear();
     state.releaseReadiness.githubRepositoryMatches.clear();
     state.githubCommitBuildIdsCache.clear();
     state.azureGithubPullRequestBuildIdsCache.clear();
@@ -17042,6 +16764,7 @@ els.settingsForm.addEventListener("submit", async event => {
   }
   const githubConfigChanged = previousGithubKey !== githubPullRequestsCacheKey();
   if (githubConfigChanged) {
+    state.releaseDebug.loaded = false;
     state.githubWorkItemPullRequestsCache.clear();
     state.githubWorkItemPullRequestsErrors.clear();
     state.githubWorkItemPullRequestsRequestTokens.clear();
@@ -17052,8 +16775,6 @@ els.settingsForm.addEventListener("submit", async event => {
     state.workItemDeploymentsErrors.clear();
     state.workItemDeploymentsRequestTokens.clear();
     state.workItemDeploymentSourceKeys.clear();
-    state.releaseReadiness.loaded = false;
-    state.releaseReadiness.githubComparisons.clear();
     state.releaseReadiness.githubRepositoryMatches.clear();
   }
   els.settingsDialog.close();
@@ -17743,6 +17464,9 @@ els.roadmapForecastToggle.addEventListener("change", () => {
 els.wikiNav.addEventListener("click", () => showMainView("wiki"));
 els.releasesNav.addEventListener("click", () => showMainView("releases"));
 els.releasesRefresh.addEventListener("click", () => loadReleaseDebugPage(true));
+els.latestCommitsHelp.addEventListener("toggle", positionLatestCommitsHelp);
+window.addEventListener("resize", positionLatestCommitsHelp);
+window.addEventListener("scroll", positionLatestCommitsHelp, true);
 els.latestCommitMenu.addEventListener("click", event => {
   const action = event.target.closest("[data-latest-commit-action]")?.dataset.latestCommitAction;
   const current = state.latestCommitMenu;

@@ -20,7 +20,7 @@ Jiraish is a compact, Jira-style sprint and backlog interface for Azure DevOps. 
 - Inline editing of your own work-item comments
 - Attachment uploads and removal, child work items, pull requests, Classic releases, and YAML deployments in the work-item view
 - Safeguards for unsaved work and confirmation before deleting one or multiple work items
-- Release diagnostics and readiness comparisons for Development → Acceptance and Acceptance → Production
+- Release diagnostics, deployment history, and safe-to-release commits for Development → Acceptance and Acceptance → Production
 - Persistent deep links for pages, searches, wiki pages, sprint numbers, and open work items
 - Light and dark themes
 - Responsive layout for desktop and mobile
@@ -96,14 +96,9 @@ Pull-request titles containing an exact marker such as `AB#8374` are shown in th
 
 The Releases page shows recent Classic releases, YAML pipeline runs and stages, and deployments to real Azure DevOps Environments. A release tab in each work item shows related Classic and YAML deployments discovered through Azure DevOps links, build work-item associations, and configured GitHub pull requests.
 
-Above the diagnostic lists, **Release readiness** compares the latest successful deployments for:
+Above the diagnostic lists, **Which commit is safe to release?** lists recent commits with their builds, pull requests, linked stories and deployed environments. The → ACC and → PRD badges identify the newest safe commit for each target; ✓ means it is already deployed there.
 
-- Development → Acceptance
-- Acceptance → Production
-
-Environment names containing `Development`, `Develop`, `Dev`, or `Preview` are treated as Development; `Acceptance`, `Accept`, `Acc`, `Staging`, or `Stage` as Acceptance; and `Production` or `Prod` as Production. For each pipeline Jiraish asks Azure DevOps for the work items between the two builds. When Azure DevOps does not provide those links, Jiraish can inspect commits and pull requests in the selected GitHub repositories for exact `AB#<id>` markers.
-
-Readiness labels are based on the current Azure DevOps work-item state. `Closed`, `Done`, and `Resolved` are treated as ready, as are recognizable tested/ready states for the target environment. They indicate workflow state, not independent proof that testing was performed. Missing deployment baselines and commits that cannot be linked to a work item remain visible as warnings.
+Click the question mark beside the heading for the release rules and instructions for the `safeToDeploy` and `storyOverride` PR labels. For a commit without a linked story, `storyOverride` uses `AB#<id>` references from regular PR conversation comments. These badges reflect workflow state and release conventions, not independent proof that testing was performed.
 
 ## GitHub Pages
 
