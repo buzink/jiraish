@@ -17,7 +17,7 @@
         document.querySelector('meta[name="theme-color"]').content = useDarkTheme ? "#0c1524" : "#0747a6";
       } catch { document.documentElement.dataset.theme = "light"; }
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261214-backlog-state" />
+    <link rel="stylesheet" href="styles.css?v=20261214-release-test-order-4" />
   </head>
   <body>
     <a class="skip-link" href="#board">Skip to the sprint board</a>
@@ -315,13 +315,12 @@
       </section>
 
       <section id="releasesView" class="releases-view" aria-labelledby="releasesTitle" data-releases-view hidden>
-        <header class="page-heading releases-heading">
+        <header class="page-heading">
           <div>
             <div class="eyebrow" data-project-team>PROJECT</div>
             <h1 id="releasesTitle">Releases</h1>
             <p class="sprint-meta">Latest deployment data from each Azure DevOps release source.</p>
           </div>
-          <button id="releasesRefresh" class="secondary-button" type="button">Refresh releases</button>
         </header>
         <section class="release-readiness latest-commits" aria-labelledby="latestCommitsTitle">
           <header class="release-readiness-heading">
@@ -346,7 +345,13 @@
                 </ul>
               </div>
             </div>
-            <span id="latestCommitsStatus" class="release-readiness-status" aria-live="polite"></span>
+            <div class="release-readiness-header-actions">
+              <div class="latest-commits-order-actions">
+                <button id="latestCommitsOrderAcc" class="secondary-button latest-commits-order-button" type="button" disabled title="Set sprint story order to reach an Acceptance release as fast as possible">Order ACC tests</button>
+                <button id="latestCommitsOrderPrd" class="secondary-button latest-commits-order-button" type="button" disabled title="Set sprint story order to reach a Production release as fast as possible">Order PRD tests</button>
+              </div>
+              <span id="latestCommitsStatus" class="release-readiness-status" aria-live="polite"></span>
+            </div>
           </header>
           <div id="latestCommitsFilter" class="for-you-custom-tags-field latest-commits-filter" hidden>
             <span>Repositories</span>
@@ -830,6 +835,26 @@
       </form>
     </dialog>
 
+    <dialog id="releaseTestOrderDialog" class="dialog release-test-order-dialog" aria-labelledby="releaseTestOrderHeading">
+      <form id="releaseTestOrderForm">
+        <div class="dialog-heading compact">
+          <div>
+            <div class="issue-breadcrumb"><span>Releases</span><span aria-hidden="true">/</span><span id="releaseTestOrderBreadcrumb">Test order</span></div>
+            <h2 id="releaseTestOrderHeading">Apply test order?</h2>
+            <p id="releaseTestOrderSummary"></p>
+          </div>
+          <button class="close-button" type="button" data-close-release-test-order aria-label="Close">×</button>
+        </div>
+        <p id="releaseTestOrderExplanation" class="release-test-order-explanation"></p>
+        <div id="releaseTestOrderPreview" class="release-test-order-preview" aria-live="polite"></div>
+        <p id="releaseTestOrderError" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button class="secondary-button" type="button" data-close-release-test-order>Cancel</button>
+          <button id="releaseTestOrderSubmit" class="primary-button" type="submit" disabled>Apply order</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="remainingPointsDialog" class="dialog remaining-points-dialog" aria-labelledby="remainingPointsHeading">
       <form id="remainingPointsForm">
         <div class="dialog-heading compact">
@@ -1308,6 +1333,6 @@
 
     <div id="boardDragLiveRegion" class="sr-only" role="status" aria-live="assertive" aria-atomic="true"></div>
 
-    <script src="app.js?v=20261214-backlog-state" defer></script>
+    <script src="app.js?v=20261214-release-test-order-3" defer></script>
   </body>
 </html>

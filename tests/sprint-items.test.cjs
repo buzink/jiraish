@@ -24,11 +24,13 @@ function fixture() {
     workItem(13, 'Bug', ''), workItem(14, 'Bug', `${iteration.path}\\Child`)
   ];
   const parentLoads = [];
+  const requestedUrls = [];
   let requests = 0;
   const context = vm.createContext({
     state: { iterationStoriesCache: new Map(), currentView: 'board', mapping: {}, filters: { tag: new Set() } },
     azure: async url => {
       requests++;
+      requestedUrls.push(url);
       return url.includes('/iterations/')
         ? { workItemRelations: items.map(item => ({ target: { id: item.id } })) }
         : { value: items };
@@ -41,7 +43,7 @@ function fixture() {
   load('function normalizeWorkItem(', 'async function fetchWorkItems(');
   load('function getFilterOptions(', 'function renderFilters(');
   load('function pruneFilters(', 'function renderCurrentView(');
-  return { context, iteration, parentLoads, requests: () => requests };
+  return { context, iteration, parentLoads, items, requestedUrls, requests: () => requests };
 }
 
 test('sprint membership uses the story or bug own iteration, even when its task is in the sprint', async () => {
@@ -69,4 +71,20 @@ test('an iteration without a path cannot adopt unassigned stories or bugs', asyn
   const { context, iteration } = fixture();
   delete iteration.path;
   assert.equal((await context.fetchIterationStories({ name: 'Team' }, iteration)).length, 0);
+});
+
+test('sprint stories sort by StackRank or BacklogPriority ascending with unranked items last', async () => {
+  const { context, iteration, items, requestedUrls } = fixture();
+  const byId = new Map(items.map(item => [item.id, item]));
+  byId.get(1).fields['Microsoft.VSTS.Common.StackRank'] = 300;
+  byId.get(2).fields['Microsoft.VSTS.Common.StackRank'] = 100;
+  byId.get(10).fields['Microsoft.VSTS.Common.BacklogPriority'] = 0;
+  byId.get(11).fields['Microsoft.VSTS.Common.StackRank'] = 200;
+  // Item 12 intentionally has no StackRank or BacklogPriority -> goes last.
+
+  const stories = await context.fetchIterationStories({ name: 'Team' }, iteration);
+  assert.deepEqual(Array.from(stories, item => item.id), [10, 2, 11, 1, 12]);
+  const workItemUrl = requestedUrls.find(url => url.includes('/_apis/wit/workitems'));
+  assert.ok(decodeURIComponent(workItemUrl).includes('Microsoft.VSTS.Common.StackRank'));
+  assert.ok(decodeURIComponent(workItemUrl).includes('Microsoft.VSTS.Common.BacklogPriority'));
 });

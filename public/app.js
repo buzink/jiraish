@@ -234,6 +234,13 @@ const state = {
     loading: false,
     requestToken: 0
   },
+  releaseTestOrder: {
+    target: "",
+    plan: null,
+    loading: false,
+    saving: false,
+    requestToken: 0
+  },
   detailsRequestTokens: new Map(),
   commentsCache: new Map(),
   commentsRequestTokens: new Map(),
@@ -397,7 +404,8 @@ const els = {
   roadmapEpicAddEpic: document.querySelector("#roadmapEpicAddEpic"),
   roadmapEpicChoices: document.querySelector("#roadmapEpicChoices"),
   roadmapEpicError: document.querySelector("#roadmapEpicError"),
-  releasesRefresh: document.querySelector("#releasesRefresh"),
+  latestCommitsOrderAcc: document.querySelector("#latestCommitsOrderAcc"),
+  latestCommitsOrderPrd: document.querySelector("#latestCommitsOrderPrd"),
   latestCommitsStatus: document.querySelector("#latestCommitsStatus"),
   latestCommitsHelpButton: document.querySelector("#latestCommitsHelpButton"),
   latestCommitsHelp: document.querySelector("#latestCommitsHelp"),
@@ -406,6 +414,15 @@ const els = {
   latestCommitsFilterSummary: document.querySelector("#latestCommitsFilterSummary"),
   latestCommitsFilterOptions: document.querySelector("#latestCommitsFilterOptions"),
   latestCommitsList: document.querySelector("#latestCommitsList"),
+  releaseTestOrderDialog: document.querySelector("#releaseTestOrderDialog"),
+  releaseTestOrderForm: document.querySelector("#releaseTestOrderForm"),
+  releaseTestOrderBreadcrumb: document.querySelector("#releaseTestOrderBreadcrumb"),
+  releaseTestOrderHeading: document.querySelector("#releaseTestOrderHeading"),
+  releaseTestOrderSummary: document.querySelector("#releaseTestOrderSummary"),
+  releaseTestOrderExplanation: document.querySelector("#releaseTestOrderExplanation"),
+  releaseTestOrderPreview: document.querySelector("#releaseTestOrderPreview"),
+  releaseTestOrderError: document.querySelector("#releaseTestOrderError"),
+  releaseTestOrderSubmit: document.querySelector("#releaseTestOrderSubmit"),
   classicReleasesCount: document.querySelector("#classicReleasesCount"),
   classicReleasesStatus: document.querySelector("#classicReleasesStatus"),
   classicReleasesList: document.querySelector("#classicReleasesList"),
@@ -1490,6 +1507,7 @@ async function fetchIterationStories(team, iteration) {
         "System.Id", "System.Title", "System.State", "System.WorkItemType",
         "System.AssignedTo", "Microsoft.VSTS.Scheduling.StoryPoints",
         "Microsoft.VSTS.Scheduling.Effort", "Microsoft.VSTS.Common.Priority",
+        "Microsoft.VSTS.Common.StackRank", "Microsoft.VSTS.Common.BacklogPriority",
         "System.Tags", "System.AreaPath", "System.IterationPath", "System.Parent"
       ].join(",");
       const result = await azure(`/_apis/wit/workitems?ids=${chunk.join(",")}&fields=${encodeURIComponent(fields)}&api-version=7.1`);
@@ -1499,6 +1517,13 @@ async function fetchIterationStories(team, iteration) {
     const stories = items.map(normalizeWorkItem)
       .filter(story => SPRINT_ITEM_TYPES.has(String(story.type || "").toLocaleLowerCase("en")))
       .filter(story => sprintPath && String(story.iterationPath || "").toLocaleLowerCase("en") === sprintPath)
+      .sort((left, right) => {
+        const leftRanked = left.backlogOrder != null;
+        const rightRanked = right.backlogOrder != null;
+        if (leftRanked !== rightRanked) return leftRanked ? -1 : 1;
+        if (leftRanked && left.backlogOrder !== right.backlogOrder) return left.backlogOrder - right.backlogOrder;
+        return 0;
+      })
       .map(story => ({
         ...story,
         iterationId: iteration.id,
@@ -1563,6 +1588,11 @@ function normalizeWorkItem(item) {
   const createdBy = fields["System.CreatedBy"];
   const storyPoints = fields["Microsoft.VSTS.Scheduling.StoryPoints"];
   const effort = fields["Microsoft.VSTS.Scheduling.Effort"];
+  const rawBacklogOrder = fields["Microsoft.VSTS.Common.StackRank"] ?? fields["Microsoft.VSTS.Common.BacklogPriority"];
+  const backlogOrder = rawBacklogOrder !== null && rawBacklogOrder !== undefined && rawBacklogOrder !== ""
+    && Number.isFinite(Number(rawBacklogOrder))
+    ? Number(rawBacklogOrder)
+    : null;
   const iterationPath = fields["System.IterationPath"] || "";
   return {
     id: item.id,
@@ -1573,6 +1603,7 @@ function normalizeWorkItem(item) {
     assigneeUniqueName: assigned?.uniqueName || assigned?.displayName || "",
     assigneeId: assigned?.id || "",
     priority: fields["Microsoft.VSTS.Common.Priority"] ?? null,
+    backlogOrder,
     iterationPath,
     iterationName: iterationPath.split("\\").filter(Boolean).pop() || "No sprint",
     area: fields["System.AreaPath"] || "",
@@ -7357,6 +7388,7 @@ async function moveSprintItemsToBacklogTop(event) {
       })
     });
     state.backlogItems = desired;
+    applyReorderedBacklogIdsLocally(desired.map(item => Number(item.id)));
     state.backlogSprintOrdering = false;
     closeBacklogSprintOrderDialog(true);
     renderBacklog();
@@ -8484,7 +8516,10 @@ async function dropBacklogItems(targetIds, drop) {
           body: JSON.stringify({ ids: orderIds, previousId: Number(drop.previousId) || 0, nextId: Number(drop.nextId) || 0 })
         });
         const reordered = backlogOrderAfterDrop(orderIds, drop.previousId, drop.nextId);
-        if (reordered) state.backlogItems = reordered;
+        if (reordered) {
+          state.backlogItems = reordered;
+          applyReorderedBacklogIdsLocally(reordered.map(candidate => Number(candidate.id)));
+        }
         movedSome = true;
       } catch (error) {
         console.error(error);
@@ -8772,6 +8807,7 @@ async function moveBacklogItemToPosition(event) {
     state.backlogItems = state.backlogItems.map(candidate => (
       backlogPositionGroup(candidate).key === state.backlogPositionGroupKey ? reordered[groupIndex++] : candidate
     ));
+    applyReorderedBacklogIdsLocally(state.backlogItems.map(candidate => Number(candidate.id)));
     closeBacklogPositionDialog(true);
     const endPosition = position + targets.length - 1;
     showNotice(targets.length === 1
@@ -11554,6 +11590,318 @@ function latestSafeCommits(entry) {
   return Object.fromEntries(LATEST_SAFE_TARGETS.map(target => [target.key, latestSafeCommitSha(entry, target.key)]));
 }
 
+// Compute sequential atomic release milestones above the current safe commit for one repository.
+// Each milestone is the smallest closed commit interval that never splits a work item's
+// non-reverted commits (matching latestSafeCommitSha). Testing all untested stories in a
+// milestone immediately unlocks a release up to milestone.releaseCommit.
+function releaseTestOrderMilestones(entry, target) {
+  const commits = entry.commits || [];
+  const reversions = latestCommitReversions(entry);
+  const environment = LATEST_SAFE_TARGETS.find(candidate => candidate.key === target)?.environment;
+  const onTarget = commit => (latestCommitEnvironments(entry, commit) || []).includes(environment);
+  const isAutoSafe = commit => {
+    const reversion = reversions.get(commit.sha);
+    const safeByLabel = commit.safeToDeploy && !commit.workItems.length
+      && (target === "acceptance" || (latestCommitEnvironments(entry, commit) || []).includes("Acceptance"));
+    const safeByMarker = Boolean(commit.noStoryMarker && !commit.workItems.length);
+    return onTarget(commit) || reversion.isRevert || safeByLabel || safeByMarker;
+  };
+  const isHardBlocker = commit => !isAutoSafe(commit) && !commit.workItems.length;
+
+  const safeSha = latestSafeCommitSha(entry, target);
+  const currentSafeFrom = safeSha ? commits.findIndex(commit => commit.sha === safeSha) : commits.length;
+
+  // For each non-reverted work item, find its newest commit index (smallest index) so a
+  // milestone never leaves a newer commit of the same story outside the release.
+  const newestIndexByStoryId = new Map();
+  const storyCommitCounts = new Map();
+  commits.forEach((commit, index) => {
+    const reversion = reversions.get(commit.sha);
+    if (reversion.isRevert) return;
+    commit.workItems.forEach(item => {
+      if (reversion.workItemIds.has(item.id)) return;
+      const id = Number(item.id);
+      if (!newestIndexByStoryId.has(id)) newestIndexByStoryId.set(id, index);
+      if (!onTarget(commit) && index < currentSafeFrom) {
+        storyCommitCounts.set(id, (storyCommitCounts.get(id) || 0) + 1);
+      }
+    });
+  });
+
+  const milestones = [];
+  let blockedBy = null;
+  let cursor = currentSafeFrom - 1;
+  while (cursor >= 0) {
+    if (isHardBlocker(commits[cursor])) {
+      blockedBy = commits[cursor];
+      break;
+    }
+    let top = cursor;
+    let hardBlocker = null;
+    for (let scan = cursor; scan >= top; scan--) {
+      const commit = commits[scan];
+      if (isHardBlocker(commit)) {
+        hardBlocker = commit;
+        break;
+      }
+      const reversion = reversions.get(commit.sha);
+      if (onTarget(commit) || reversion.isRevert) continue;
+      for (const item of commit.workItems) {
+        if (reversion.workItemIds.has(item.id)) continue;
+        const newest = newestIndexByStoryId.get(Number(item.id));
+        if (newest != null && newest < top) top = newest;
+      }
+    }
+    if (hardBlocker) {
+      blockedBy = hardBlocker;
+      break;
+    }
+
+    const storyIds = [];
+    const seen = new Set();
+    const itemsById = new Map();
+    for (let scan = cursor; scan >= top; scan--) {
+      const commit = commits[scan];
+      const reversion = reversions.get(commit.sha);
+      if (onTarget(commit) || reversion.isRevert) continue;
+      for (const item of commit.workItems) {
+        if (reversion.workItemIds.has(item.id) || latestCommitWorkItemTested(item, target)) continue;
+        const id = Number(item.id);
+        if (!seen.has(id)) {
+          seen.add(id);
+          storyIds.push(id);
+          itemsById.set(id, item);
+        }
+      }
+    }
+
+    const commitCount = cursor - top + 1;
+    if (!storyIds.length) {
+      if (milestones.length) {
+        const previous = milestones[milestones.length - 1];
+        previous.toIndex = top;
+        previous.releaseCommit = commits[top];
+        previous.commitCount += commitCount;
+      }
+    } else {
+      milestones.push({
+        repository: entry.repository,
+        fromIndex: cursor,
+        toIndex: top,
+        releaseCommit: commits[top],
+        oldestCommit: commits[cursor],
+        commitCount,
+        storyIds,
+        itemsById
+      });
+    }
+    cursor = top - 1;
+  }
+
+  return { repository: entry.repository, milestones, blockedBy, storyCommitCounts };
+}
+
+// Schedule untested stories across one or more repositories so each next release is unlocked
+// with the fewest additional stories tested. Handles stories spanning multiple commits and
+// multiple repositories.
+function releaseTestOrderStories(entries, target) {
+  const repoStates = entries.map((entry, repoIndex) => ({
+    repoIndex,
+    ...releaseTestOrderMilestones(entry, target),
+    pointer: 0
+  }));
+
+  const totalCommitCounts = new Map();
+  const reposByStoryId = new Map();
+  repoStates.forEach(repo => {
+    repo.storyCommitCounts.forEach((count, id) => {
+      totalCommitCounts.set(id, (totalCommitCounts.get(id) || 0) + count);
+    });
+    repo.milestones.forEach(milestone => {
+      milestone.storyIds.forEach(id => {
+        if (!reposByStoryId.has(id)) reposByStoryId.set(id, new Set());
+        reposByStoryId.get(id).add(repo.repository);
+      });
+    });
+  });
+
+  const scheduledIds = new Set();
+  const ordered = [];
+  let wave = 0;
+
+  while (true) {
+    // Advance any repository whose next milestone is already fully satisfied by prior waves.
+    let advanced = true;
+    while (advanced) {
+      advanced = false;
+      for (const repo of repoStates) {
+        const next = repo.milestones[repo.pointer];
+        if (next && next.storyIds.every(id => scheduledIds.has(id))) {
+          repo.pointer++;
+          advanced = true;
+        }
+      }
+    }
+
+    const candidates = repoStates
+      .filter(repo => repo.pointer < repo.milestones.length)
+      .map(repo => {
+        const milestone = repo.milestones[repo.pointer];
+        const remaining = milestone.storyIds.filter(id => !scheduledIds.has(id));
+        const oldestTime = Date.parse(milestone.oldestCommit?.date || "") || Number.MAX_SAFE_INTEGER;
+        return { repo, milestone, remaining, oldestTime };
+      });
+
+    if (!candidates.length) break;
+
+    candidates.sort((left, right) => (
+      left.remaining.length - right.remaining.length
+      || left.oldestTime - right.oldestTime
+      || right.milestone.commitCount - left.milestone.commitCount
+      || left.repo.repoIndex - right.repo.repoIndex
+    ));
+
+    const best = candidates[0];
+    wave++;
+
+    // Within an atomic multi-story wave, prefer a story that also satisfies another repo's
+    // next milestone on its own; otherwise keep oldest-commit-first order.
+    const orderedRemaining = best.remaining.length > 1
+      ? [...best.remaining].sort((leftId, rightId) => {
+        const unlocksOther = id => candidates.some(candidate => (
+          candidate !== best && candidate.remaining.length === 1 && candidate.remaining[0] === id
+        ));
+        return Number(unlocksOther(rightId)) - Number(unlocksOther(leftId));
+      })
+      : best.remaining;
+
+    orderedRemaining.forEach(id => {
+      scheduledIds.add(id);
+      const item = best.milestone.itemsById.get(id);
+      const groupedWithIds = best.milestone.storyIds.filter(otherId => otherId !== id);
+      const repos = [...(reposByStoryId.get(id) || [])];
+      ordered.push({
+        id,
+        item,
+        wave,
+        repository: best.milestone.repository,
+        releaseCommit: best.milestone.releaseCommit,
+        commitCount: best.milestone.commitCount,
+        storyCommitCount: totalCommitCounts.get(id) || 1,
+        groupedWithIds,
+        repositories: repos
+      });
+    });
+
+    best.repo.pointer++;
+  }
+
+  const blockedRepositories = repoStates
+    .filter(repo => repo.blockedBy)
+    .map(repo => ({ repository: repo.repository, commit: repo.blockedBy }));
+
+  return { target, stories: ordered, blockedRepositories };
+}
+
+// Map the ordered blocking stories onto each sprint's current Azure DevOps backlog order and
+// compute the minimal sequential workitemsorder PATCH payloads that move those stories to the
+// top of their sprint without altering any other sprint's order.
+function buildSprintReleaseTestOrderPlan(orderedStories, backlogIds, sprintGroups) {
+  const normalizedPath = value => String(value || "").replace(/^\\+|\\+$/g, "").toLocaleLowerCase("en");
+  const backlogSet = new Set(backlogIds.map(Number));
+  const sprintByPath = new Map();
+  const storiesBySprintKey = new Map();
+
+  sprintGroups.forEach(group => {
+    const key = normalizedPath(group.iteration?.path);
+    if (!key) return;
+    sprintByPath.set(key, group);
+    storiesBySprintKey.set(key, []);
+  });
+
+  const skippedNoSprint = [];
+  const skippedNotInBacklog = [];
+
+  orderedStories.forEach(entry => {
+    const id = Number(entry.id);
+    const pathKey = normalizedPath(entry.item?.iterationPath);
+    const group = pathKey ? sprintByPath.get(pathKey) : null;
+    if (!group) {
+      skippedNoSprint.push(entry);
+      return;
+    }
+    if (!backlogSet.has(id)) {
+      skippedNotInBacklog.push(entry);
+      return;
+    }
+    storiesBySprintKey.get(pathKey).push(entry);
+  });
+
+  let workingIds = backlogIds.map(Number);
+  const sprints = [];
+
+  sprintGroups.forEach(group => {
+    const key = normalizedPath(group.iteration?.path);
+    const priorityEntries = key ? (storiesBySprintKey.get(key) || []) : [];
+    if (!priorityEntries.length) return;
+    const sprintStorySet = new Set([...(group.storyIds || [])].map(Number));
+    priorityEntries.forEach(entry => sprintStorySet.add(Number(entry.id)));
+    const currentIds = workingIds.filter(id => sprintStorySet.has(id));
+    const priorityIds = priorityEntries.map(entry => Number(entry.id)).filter(id => currentIds.includes(id));
+    if (!priorityIds.length) return;
+    const prioritySet = new Set(priorityIds);
+    const remainingIds = currentIds.filter(id => !prioritySet.has(id));
+    const desiredIds = [...priorityIds, ...remainingIds];
+    const changed = desiredIds.some((id, index) => id !== currentIds[index]);
+
+    let patch = null;
+    if (changed) {
+      const rest = workingIds.filter(id => !prioritySet.has(id));
+      let insertIndex = -1;
+      if (remainingIds.length) {
+        insertIndex = rest.indexOf(remainingIds[0]);
+      } else {
+        const firstSprintId = currentIds[0];
+        const firstPosition = workingIds.indexOf(firstSprintId);
+        insertIndex = workingIds.slice(0, Math.max(0, firstPosition)).filter(id => !prioritySet.has(id)).length;
+      }
+      if (insertIndex < 0) insertIndex = 0;
+      const previousId = insertIndex > 0 ? rest[insertIndex - 1] : 0;
+      const nextId = insertIndex < rest.length ? rest[insertIndex] : 0;
+      patch = { ids: priorityIds, previousId, nextId };
+      workingIds = [...rest.slice(0, insertIndex), ...priorityIds, ...rest.slice(insertIndex)];
+    }
+
+    const items = priorityEntries
+      .filter(entry => prioritySet.has(Number(entry.id)))
+      .map((entry, index) => ({
+        ...entry,
+        fromPosition: currentIds.indexOf(Number(entry.id)) + 1,
+        toPosition: index + 1
+      }));
+
+    sprints.push({
+      iteration: group.iteration,
+      currentIds,
+      desiredIds,
+      totalInSprint: currentIds.length,
+      changed,
+      patch,
+      items
+    });
+  });
+
+  return {
+    sprints,
+    skippedNoSprint,
+    skippedNotInBacklog,
+    finalBacklogIds: workingIds,
+    hasChanges: sprints.some(sprint => sprint.changed)
+  };
+}
+
+// End of release test-order helpers.
+
 // "AB#0000" (any number of zeros) in a commit or pull request title means the change needs no
 // work item and is safe to release. azureBoardIdsFromText drops the 0, so the commit has no IDs.
 function hasNoStoryMarker(value) {
@@ -12169,9 +12517,306 @@ function renderLatestCommitsFilter() {
   if (focusedValue) els.latestCommitsFilterOptions.querySelector(`input[value="${CSS.escape(focusedValue)}"]`)?.focus();
 }
 
+function latestCommitsOrderReady() {
+  const { loading, error, selected, entries } = state.latestCommits;
+  if (loading || error || !selected.length) return false;
+  const loaded = selected.map(repository => entries.get(repository)).filter(Boolean);
+  if (loaded.length !== selected.length) return false;
+  const hasCommits = loaded.some(entry => entry.commits.length > 0);
+  if (!hasCommits) return false;
+  return loaded.every(entry => !entry.loading && (entry.error || !entry.commits.length || Array.isArray(entry.environments)));
+}
+
+async function fetchTeamRequirementBacklogIds(team) {
+  const teamSegment = encodeURIComponent(team.name);
+  const levels = await azure(`/${teamSegment}/_apis/work/backlogs?api-version=7.1`);
+  const backlog = (levels.value || []).find(level => level.type === "requirement" && !level.isHidden)
+    || (levels.value || []).find(level => /requirement/i.test(level.id || ""))
+    || (levels.value || []).find(level => !level.isHidden && level.type !== "task");
+  if (!backlog) throw new Error("No requirement backlog was found for this team.");
+  const result = await azure(`/${teamSegment}/_apis/work/backlogs/${encodeURIComponent(backlog.id)}/workItems?api-version=7.1`);
+  return (result.workItems || []).map(link => Number(link.target?.id)).filter(Boolean);
+}
+
+function formatReleaseTestOrderReason(entry, multiRepo) {
+  const parts = [];
+  if (entry.storyCommitCount > 1) parts.push(`${entry.storyCommitCount} commits`);
+  const repoShort = entry.repository ? entry.repository.split("/").pop() : "";
+  const sha = entry.releaseCommit?.sha ? entry.releaseCommit.sha.slice(0, 8) : "";
+  if (entry.groupedWithIds.length) {
+    const others = entry.groupedWithIds.map(id => workItemKey(id)).join(", ");
+    parts.push(`grouped with ${others}`);
+  }
+  if (sha) {
+    const commitLabel = `${entry.commitCount} ${entry.commitCount === 1 ? "commit" : "commits"}`;
+    parts.push(`unlocks ${multiRepo && repoShort ? `${repoShort} ` : ""}${sha} (${commitLabel})`);
+  }
+  return parts.join(" · ");
+}
+
+function renderReleaseTestOrderPreview(plan) {
+  const container = els.releaseTestOrderPreview;
+  container.replaceChildren();
+  const targetConfig = LATEST_SAFE_TARGETS.find(candidate => candidate.key === plan.target) || LATEST_SAFE_TARGETS[0];
+  const multiRepo = plan.repositoryCount > 1;
+
+  if (!plan.stories.length) {
+    const empty = document.createElement("p");
+    empty.className = "release-test-order-empty";
+    empty.textContent = plan.blockedRepositories.length
+      ? `No stories can unblock ${targetConfig.environment} before the unlinked commit${plan.blockedRepositories.length === 1 ? "" : "s"} below are resolved.`
+      : `All loaded commits are already safe for ${targetConfig.environment} — no stories need to be reordered.`;
+    container.append(empty);
+  }
+
+  if (plan.sprints.length) {
+    const groupsWrap = document.createElement("div");
+    groupsWrap.className = "release-test-order-sprints";
+    plan.sprints.forEach(sprint => {
+      const section = document.createElement("section");
+      section.className = "release-test-order-sprint";
+      const header = document.createElement("header");
+      const title = document.createElement("h3");
+      title.textContent = sprint.iteration.name;
+      const badge = document.createElement("span");
+      badge.className = `release-test-order-badge${sprint.changed ? " is-changed" : ""}`;
+      badge.textContent = sprint.changed
+        ? `${sprint.items.length} ${sprint.items.length === 1 ? "story" : "stories"} to top`
+        : "Already in order";
+      header.append(title, badge);
+      section.append(header);
+
+      const list = document.createElement("ol");
+      list.className = "release-test-order-list";
+      sprint.items.forEach(entry => {
+        const li = document.createElement("li");
+        li.className = "release-test-order-item";
+
+        const rank = document.createElement("span");
+        rank.className = "release-test-order-rank";
+        rank.textContent = entry.fromPosition === entry.toPosition
+          ? `#${entry.toPosition}`
+          : `#${entry.fromPosition} → #${entry.toPosition}`;
+        rank.classList.toggle("is-moved", entry.fromPosition !== entry.toPosition);
+
+        const main = document.createElement("div");
+        main.className = "release-test-order-item-main";
+        const headline = document.createElement("div");
+        headline.className = "release-test-order-item-headline";
+        const key = document.createElement("strong");
+        key.className = "release-test-order-key";
+        key.textContent = workItemKey(entry.id);
+        const itemTitle = document.createElement("span");
+        itemTitle.className = "release-test-order-title";
+        itemTitle.textContent = entry.item?.title || "Untitled";
+        const statePill = document.createElement("span");
+        statePill.className = "card-state";
+        statePill.dataset.stateTone = stateTone(entry.item?.state || "");
+        statePill.textContent = entry.item?.state || "Unknown";
+        headline.append(key, itemTitle, statePill);
+
+        const reason = document.createElement("div");
+        reason.className = "release-test-order-reason";
+        reason.textContent = formatReleaseTestOrderReason(entry, multiRepo);
+        main.append(headline, reason);
+
+        li.append(rank, main);
+        list.append(li);
+      });
+      section.append(list);
+      groupsWrap.append(section);
+    });
+    container.append(groupsWrap);
+  }
+
+  if (plan.blockedRepositories.length) {
+    const warning = document.createElement("div");
+    warning.className = "release-test-order-note is-warning";
+    const detail = plan.blockedRepositories.map(entry => `${entry.repository.split("/").pop()} ${entry.commit.sha.slice(0, 8)}`).join(", ");
+    warning.textContent = `Commits above unlinked commit${plan.blockedRepositories.length === 1 ? "" : "s"} (${detail}) cannot be unblocked by testing stories alone; add safeToDeploy, storyOverride, or AB#0000 first.`;
+    container.append(warning);
+  }
+
+  const skippedParts = [];
+  if (plan.skippedNoSprint.length) {
+    skippedParts.push(`Not assigned to a team sprint (${plan.skippedNoSprint.map(entry => workItemKey(entry.id)).join(", ")})`);
+  }
+  if (plan.skippedNotInBacklog.length) {
+    skippedParts.push(`Not on this team’s requirement backlog (${plan.skippedNotInBacklog.map(entry => workItemKey(entry.id)).join(", ")})`);
+  }
+  if (skippedParts.length) {
+    const note = document.createElement("div");
+    note.className = "release-test-order-note";
+    note.textContent = `Skipped: ${skippedParts.join("; ")}.`;
+    container.append(note);
+  }
+}
+
+async function openReleaseTestOrderDialog(targetKey) {
+  if (state.releaseTestOrder.saving || !latestCommitsOrderReady()) return;
+  const targetConfig = LATEST_SAFE_TARGETS.find(candidate => candidate.key === targetKey);
+  const team = state.teams.find(candidate => candidate.id === state.teamId);
+  if (!targetConfig || !team) return;
+  const entries = state.latestCommits.selected
+    .map(repository => state.latestCommits.entries.get(repository))
+    .filter(entry => entry && entry.commits.length && Array.isArray(entry.environments));
+  if (!entries.length) return;
+
+  const requestToken = ++state.releaseTestOrder.requestToken;
+  state.releaseTestOrder.target = targetKey;
+  state.releaseTestOrder.plan = null;
+  state.releaseTestOrder.loading = true;
+
+  els.releaseTestOrderBreadcrumb.textContent = `Test order · ${targetConfig.short}`;
+  els.releaseTestOrderHeading.textContent = `Apply ${targetConfig.short} test order?`;
+  els.releaseTestOrderSummary.textContent = "Loading current sprint order…";
+  els.releaseTestOrderExplanation.textContent = `Moves stories that unblock the earliest ${targetConfig.environment} release to the top of their sprint. Stories with multiple commits stay grouped with any stories between their commits so a release never splits a story.`;
+  els.releaseTestOrderPreview.replaceChildren();
+  els.releaseTestOrderError.textContent = "";
+  els.releaseTestOrderSubmit.disabled = true;
+  els.releaseTestOrderSubmit.textContent = "Apply order";
+  if (!els.releaseTestOrderDialog.open) els.releaseTestOrderDialog.showModal();
+
+  try {
+    const orderResult = releaseTestOrderStories(entries, targetKey);
+    let sprintPlan = { sprints: [], skippedNoSprint: [], skippedNotInBacklog: [], finalBacklogIds: [], hasChanges: false };
+    if (orderResult.stories.length) {
+      const normalizedPath = value => String(value || "").replace(/^\\+|\\+$/g, "").toLocaleLowerCase("en");
+      const neededPaths = new Set(orderResult.stories.map(entry => normalizedPath(entry.item?.iterationPath)).filter(Boolean));
+      const matchedIterations = chronologicalIterations().filter(iteration => neededPaths.has(normalizedPath(iteration.path)));
+      const [backlogIds, sprintStoryLists] = await Promise.all([
+        fetchTeamRequirementBacklogIds(team),
+        Promise.all(matchedIterations.map(iteration => {
+          state.iterationStoriesCache.delete(iteration.id);
+          return fetchIterationStories(team, iteration);
+        }))
+      ]);
+      if (requestToken !== state.releaseTestOrder.requestToken) return;
+      const sprintGroups = matchedIterations.map((iteration, index) => ({
+        iteration,
+        storyIds: sprintStoryLists[index].map(story => Number(story.id))
+      }));
+      sprintPlan = buildSprintReleaseTestOrderPlan(orderResult.stories, backlogIds, sprintGroups);
+    }
+
+    const plan = {
+      target: targetKey,
+      targetShort: targetConfig.short,
+      targetEnvironment: targetConfig.environment,
+      repositoryCount: entries.length,
+      stories: orderResult.stories,
+      blockedRepositories: orderResult.blockedRepositories,
+      ...sprintPlan
+    };
+    state.releaseTestOrder.plan = plan;
+    state.releaseTestOrder.loading = false;
+
+    const changedSprints = plan.sprints.filter(sprint => sprint.changed);
+    const totalStories = plan.sprints.reduce((sum, sprint) => sum + sprint.items.length, 0);
+    if (!plan.stories.length) {
+      els.releaseTestOrderSummary.textContent = `${entries.length} ${entries.length === 1 ? "repository" : "repositories"} checked`;
+    } else if (!changedSprints.length && totalStories) {
+      els.releaseTestOrderSummary.textContent = `Already in optimal ${targetConfig.short} test order across ${plan.sprints.length} ${plan.sprints.length === 1 ? "sprint" : "sprints"}`;
+    } else if (!totalStories) {
+      els.releaseTestOrderSummary.textContent = "No reorderable sprint stories found";
+    } else {
+      const changedStoryCount = changedSprints.reduce((sum, sprint) => sum + sprint.items.length, 0);
+      els.releaseTestOrderSummary.textContent = `${changedStoryCount} ${changedStoryCount === 1 ? "story" : "stories"} across ${changedSprints.length} ${changedSprints.length === 1 ? "sprint" : "sprints"} · ${entries.length} ${entries.length === 1 ? "repository" : "repositories"}`;
+    }
+    renderReleaseTestOrderPreview(plan);
+    els.releaseTestOrderSubmit.disabled = !plan.hasChanges;
+  } catch (error) {
+    if (requestToken !== state.releaseTestOrder.requestToken) return;
+    console.error(error);
+    state.releaseTestOrder.loading = false;
+    els.releaseTestOrderSummary.textContent = "Could not compute sprint order";
+    els.releaseTestOrderError.textContent = error.message || "The current sprint order could not be loaded.";
+  }
+}
+
+function closeReleaseTestOrderDialog(force = false) {
+  if (state.releaseTestOrder.saving && !force) return;
+  state.releaseTestOrder.requestToken++;
+  state.releaseTestOrder.loading = false;
+  if (els.releaseTestOrderDialog.open) els.releaseTestOrderDialog.close();
+}
+
+function applyReorderedBacklogIdsLocally(orderedIds) {
+  if (state.backlogItems.length) {
+    const rank = new Map(orderedIds.map((id, index) => [Number(id), index]));
+    state.backlogItems.sort((left, right) => {
+      const leftRank = rank.has(Number(left.id)) ? rank.get(Number(left.id)) : Number.MAX_SAFE_INTEGER;
+      const rightRank = rank.has(Number(right.id)) ? rank.get(Number(right.id)) : Number.MAX_SAFE_INTEGER;
+      return leftRank - rightRank;
+    });
+  }
+  state.iterationStoriesCache.clear();
+  if (state.stories.length) {
+    const rank = new Map(orderedIds.map((id, index) => [Number(id), index]));
+    state.stories.sort((left, right) => {
+      const leftRank = rank.has(Number(left.id)) ? rank.get(Number(left.id)) : Number.MAX_SAFE_INTEGER;
+      const rightRank = rank.has(Number(right.id)) ? rank.get(Number(right.id)) : Number.MAX_SAFE_INTEGER;
+      return leftRank - rightRank;
+    });
+  }
+}
+
+async function applyReleaseTestOrder(event) {
+  event.preventDefault();
+  const plan = state.releaseTestOrder.plan;
+  const team = state.teams.find(candidate => candidate.id === state.teamId);
+  if (state.releaseTestOrder.saving || state.releaseTestOrder.loading || !plan || !plan.hasChanges || !team) return;
+
+  const changedSprints = plan.sprints.filter(sprint => sprint.changed && sprint.patch);
+  if (!changedSprints.length) {
+    closeReleaseTestOrderDialog(true);
+    return;
+  }
+
+  state.releaseTestOrder.saving = true;
+  els.releaseTestOrderError.textContent = "";
+  els.releaseTestOrderSubmit.disabled = true;
+  els.releaseTestOrderSubmit.textContent = "Applying…";
+  let appliedCount = 0;
+  try {
+    for (const sprint of changedSprints) {
+      await azure(`/${encodeURIComponent(team.name)}/_apis/work/workitemsorder?api-version=7.1`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sprint.patch)
+      });
+      appliedCount++;
+    }
+    applyReorderedBacklogIdsLocally(plan.finalBacklogIds);
+    state.releaseTestOrder.saving = false;
+    closeReleaseTestOrderDialog(true);
+    const storyTotal = changedSprints.reduce((sum, sprint) => sum + sprint.items.length, 0);
+    showNotice(
+      `Updated ${plan.targetShort} test order for ${storyTotal} ${storyTotal === 1 ? "story" : "stories"} across ${changedSprints.length} ${changedSprints.length === 1 ? "sprint" : "sprints"}.`,
+      "info",
+      "",
+      null,
+      6000
+    );
+  } catch (error) {
+    console.error(error);
+    if (appliedCount > 0) state.iterationStoriesCache.clear();
+    els.releaseTestOrderError.textContent = error.auth
+      ? "The sprint order could not be saved. The PAT requires ‘Work Items: Read & write’."
+      : `${appliedCount > 0 ? `Updated ${appliedCount} of ${changedSprints.length} sprints before an error occurred: ` : ""}${error.message || "The sprint order could not be saved."}`;
+  } finally {
+    state.releaseTestOrder.saving = false;
+    els.releaseTestOrderSubmit.textContent = "Apply order";
+    els.releaseTestOrderSubmit.disabled = !state.releaseTestOrder.plan?.hasChanges;
+  }
+}
+
 function renderLatestCommits() {
   const { loading, error, selected, entries } = state.latestCommits;
   renderLatestCommitsFilter();
+  const orderReady = latestCommitsOrderReady();
+  if (els.latestCommitsOrderAcc) els.latestCommitsOrderAcc.disabled = !orderReady;
+  if (els.latestCommitsOrderPrd) els.latestCommitsOrderPrd.disabled = !orderReady;
   els.latestCommitsStatus.classList.toggle("is-error", Boolean(error));
   els.latestCommitsStatus.textContent = loading ? "Loading…" : error;
   if (loading) {
@@ -12263,24 +12908,31 @@ async function loadReleaseDebugPage(force = false) {
     delete state.releaseDebug.errors[source.key];
     renderReleaseDebugSection(source.key, true);
   });
-  els.releasesRefresh.disabled = true;
-  await Promise.all([...sources.map(async source => {
-    try {
-      const deployments = await source.load();
-      if (requestToken !== state.releaseDebug.requestToken) return;
-      state.releaseDebug[source.key] = deployments;
-      delete state.releaseDebug.errors[source.key];
-    } catch (error) {
-      if (requestToken !== state.releaseDebug.requestToken) return;
-      console.error(error);
-      state.releaseDebug[source.key] = [];
-      state.releaseDebug.errors[source.key] = error.message || "This release source could not be loaded.";
+  els.refresh.disabled = true;
+  els.refresh.classList.add("is-spinning");
+  try {
+    await Promise.all([...sources.map(async source => {
+      try {
+        const deployments = await source.load();
+        if (requestToken !== state.releaseDebug.requestToken) return;
+        state.releaseDebug[source.key] = deployments;
+        delete state.releaseDebug.errors[source.key];
+      } catch (error) {
+        if (requestToken !== state.releaseDebug.requestToken) return;
+        console.error(error);
+        state.releaseDebug[source.key] = [];
+        state.releaseDebug.errors[source.key] = error.message || "This release source could not be loaded.";
+      }
+      if (requestToken === state.releaseDebug.requestToken) renderReleaseDebugSection(source.key);
+    }), latestCommitsPromise]);
+    if (requestToken !== state.releaseDebug.requestToken) return;
+    state.releaseDebug.loaded = true;
+  } finally {
+    if (requestToken === state.releaseDebug.requestToken) {
+      els.refresh.disabled = false;
+      els.refresh.classList.remove("is-spinning");
     }
-    if (requestToken === state.releaseDebug.requestToken) renderReleaseDebugSection(source.key);
-  }), latestCommitsPromise]);
-  if (requestToken !== state.releaseDebug.requestToken) return;
-  state.releaseDebug.loaded = true;
-  els.releasesRefresh.disabled = false;
+  }
 }
 
 async function loadYamlWorkItemDeployments(references) {
@@ -17601,7 +18253,23 @@ els.roadmapForecastToggle.addEventListener("change", () => {
 });
 els.wikiNav.addEventListener("click", () => showMainView("wiki"));
 els.releasesNav.addEventListener("click", () => showMainView("releases"));
-els.releasesRefresh.addEventListener("click", () => loadReleaseDebugPage(true));
+els.latestCommitsOrderAcc.addEventListener("click", () => openReleaseTestOrderDialog("acceptance"));
+els.latestCommitsOrderPrd.addEventListener("click", () => openReleaseTestOrderDialog("production"));
+els.releaseTestOrderForm.addEventListener("submit", applyReleaseTestOrder);
+document.querySelectorAll("[data-close-release-test-order]").forEach(button => {
+  button.addEventListener("click", () => closeReleaseTestOrderDialog());
+});
+els.releaseTestOrderDialog.addEventListener("cancel", event => {
+  if (state.releaseTestOrder.saving) event.preventDefault();
+});
+els.releaseTestOrderDialog.addEventListener("click", event => {
+  if (event.target === els.releaseTestOrderDialog) closeReleaseTestOrderDialog();
+});
+els.releaseTestOrderDialog.addEventListener("close", () => {
+  state.releaseTestOrder.requestToken++;
+  state.releaseTestOrder.loading = false;
+  els.releaseTestOrderError.textContent = "";
+});
 els.latestCommitsHelp.addEventListener("toggle", positionLatestCommitsHelp);
 window.addEventListener("resize", positionLatestCommitsHelp);
 window.addEventListener("scroll", positionLatestCommitsHelp, true);
