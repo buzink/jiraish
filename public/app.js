@@ -7495,6 +7495,12 @@ function createBacklogRow(item) {
   options.className = "backlog-row-menu-options";
   options.setAttribute("role", "menu");
   const actionTargets = () => backlogActionTargets(item);
+  const stateMenu = createBacklogRowSubmenu(
+    "Change state",
+    () => backlogStateChoices(actionTargets()),
+    nextState => updateBacklogItemState(item, nextState),
+    "No shared states available"
+  );
   const assignMenu = createBacklogRowSubmenu(
     "Assign to",
     () => [
@@ -7594,7 +7600,7 @@ function createBacklogRow(item) {
     menu.open = false;
     deleteBacklogItems(item);
   });
-  options.append(assignMenu, sprintMenu, featureMenu, copyTable, moveToPosition, remove);
+  options.append(stateMenu, assignMenu, sprintMenu, featureMenu, copyTable, moveToPosition, remove);
   menu.append(trigger, options);
   const positionOptions = () => {
     if (!menu.open) return;
@@ -7675,8 +7681,9 @@ function createBacklogRowSubmenu(label, getChoices, onSelect, emptyText = "", tr
   pane.className = "backlog-row-submenu";
   pane.setAttribute("role", "menu");
   pane.setAttribute("aria-label", label);
-  let rendered = false;
+  let renderToken = 0;
   let closeTimer = 0;
+  let openedByHoverAt = 0;
   const positionPane = () => {
     if (!container.classList.contains("is-open")) return;
     const triggerRect = trigger.getBoundingClientRect();
@@ -7694,16 +7701,16 @@ function createBacklogRowSubmenu(label, getChoices, onSelect, emptyText = "", tr
     pane.style.left = `${left}px`;
     pane.style.top = `${top}px`;
   };
-  const renderChoices = () => {
-    if (rendered) return;
-    rendered = true;
-    const choices = getChoices();
+  const renderOptionList = choices => {
+    pane.replaceChildren();
     if (!choices.length) {
       const empty = document.createElement("div");
       empty.className = "backlog-row-submenu-empty";
       empty.textContent = emptyText || (label === "Assign to"
         ? "No people available"
-        : label === "Move to feature" ? "No features available" : "No sprints available");
+        : label === "Move to feature"
+          ? "No features available"
+          : label === "Change state" ? "No shared states available" : "No sprints available");
       pane.append(empty);
       return;
     }
@@ -7730,7 +7737,14 @@ function createBacklogRowSubmenu(label, getChoices, onSelect, emptyText = "", tr
       button.className = "backlog-row-submenu-option";
       button.setAttribute("role", "menuitemradio");
       button.setAttribute("aria-checked", String(Boolean(choice.selected)));
-      button.disabled = Boolean(choice.selected) || state.backlogUpdating;
+      button.disabled = Boolean(choice.selected) || state.backlogUpdating || state.backlogDeleting;
+      if (choice.dotColor) {
+        const dot = document.createElement("span");
+        dot.className = "issue-state-dot";
+        dot.setAttribute("aria-hidden", "true");
+        dot.style.backgroundColor = choice.dotColor;
+        button.append(dot);
+      }
       const content = document.createElement("span");
       content.className = "backlog-row-submenu-option-text";
       const primary = document.createElement("span");
@@ -7758,19 +7772,58 @@ function createBacklogRowSubmenu(label, getChoices, onSelect, emptyText = "", tr
       pane.append(button);
     });
   };
-  const setOpen = open => {
-    if (open) renderChoices();
-    container.classList.toggle("is-open", open);
-    pane.classList.toggle("is-open", open);
-    trigger.setAttribute("aria-expanded", String(open));
+  const renderChoices = (focusFirst = false) => {
+    const token = ++renderToken;
+    const result = getChoices();
+    if (result && typeof result.then === "function") {
+      const loading = document.createElement("div");
+      loading.className = "backlog-row-submenu-empty";
+      loading.textContent = label === "Change state" ? "Loading states…" : "Loading…";
+      pane.replaceChildren(loading);
+      result.then(choices => {
+        if (token !== renderToken || !container.classList.contains("is-open")) return;
+        renderOptionList(Array.isArray(choices) ? choices : []);
+        positionPane();
+        scrollCurrentSprintIntoView(pane);
+        if (focusFirst) pane.querySelector("button:not(:disabled)")?.focus();
+      }).catch(error => {
+        console.error(error);
+        if (token !== renderToken || !container.classList.contains("is-open")) return;
+        const message = document.createElement("div");
+        message.className = "backlog-row-submenu-empty is-error";
+        message.textContent = label === "Change state" ? "States could not be loaded." : "Options could not be loaded.";
+        pane.replaceChildren(message);
+        positionPane();
+      });
+      return;
+    }
+    renderOptionList(Array.isArray(result) ? result : []);
+  };
+  const setOpen = (open, focusFirst = false) => {
+    const wasOpen = container.classList.contains("is-open");
+    if (open && wasOpen) {
+      window.clearTimeout(closeTimer);
+      if (focusFirst) pane.querySelector("button:not(:disabled)")?.focus();
+      return;
+    }
+    if (!open && !wasOpen) return;
     if (open) {
+      container.classList.add("is-open");
+      pane.classList.add("is-open");
+      trigger.setAttribute("aria-expanded", "true");
+      renderChoices(focusFirst);
       const nested = Boolean(container.closest(".backlog-row-submenu"));
       if (pane.parentElement !== document.body) document.body.append(pane);
       positionPane();
       scrollCurrentSprintIntoView(pane);
+      if (focusFirst) pane.querySelector("button:not(:disabled)")?.focus();
       window.addEventListener("resize", positionPane);
       if (!nested) window.addEventListener("scroll", positionPane, true);
     } else {
+      renderToken += 1;
+      container.classList.remove("is-open");
+      pane.classList.remove("is-open");
+      trigger.setAttribute("aria-expanded", "false");
       window.clearTimeout(closeTimer);
       pane.querySelectorAll(".backlog-row-submenu-container.is-open").forEach(submenu => {
         submenu.dispatchEvent(new CustomEvent("backlog-submenu-close"));
@@ -7799,13 +7852,16 @@ function createBacklogRowSubmenu(label, getChoices, onSelect, emptyText = "", tr
   };
   trigger.addEventListener("click", event => {
     event.stopPropagation();
-    const open = !container.classList.contains("is-open");
+    const isOpen = container.classList.contains("is-open");
+    if (isOpen && event.detail !== 0 && Date.now() - openedByHoverAt < 500) return;
+    const open = !isOpen;
     if (open) closeSiblingSubmenus();
-    setOpen(open);
-    if (open && event.detail === 0) pane.querySelector("button:not(:disabled)")?.focus();
+    setOpen(open, event.detail === 0);
   });
   container.addEventListener("mouseenter", () => {
+    const wasOpen = container.classList.contains("is-open");
     closeSiblingSubmenus();
+    if (!wasOpen) openedByHoverAt = Date.now();
     setOpen(true);
   });
   container.addEventListener("mouseleave", scheduleClose);
@@ -8481,6 +8537,88 @@ async function updateBacklogItemsToSprint(item, iterationPath) {
       showNotice(targets.length === 1
         ? `${workItemKey(targets[0].id)} ${toNoSprint ? "removed from its sprint" : "moved to the sprint"}.`
         : `${targets.length} work items ${toNoSprint ? "removed from their sprint" : "moved to the sprint"}.`, "info");
+    }
+  } finally {
+    state.backlogUpdating = false;
+    renderBacklog();
+  }
+}
+
+function sameWorkItemState(left, right) {
+  return String(left || "").trim().toLocaleLowerCase("en") === String(right || "").trim().toLocaleLowerCase("en");
+}
+
+function sharedWorkItemTypeStates(stateLists) {
+  if (!Array.isArray(stateLists) || !stateLists.length) return [];
+  const normalizedLists = stateLists.map(list => (Array.isArray(list) ? list : []));
+  const first = normalizedLists[0];
+  const commonSets = normalizedLists.slice(1).map(list => (
+    new Set(list.map(option => String(option?.name || "").trim().toLocaleLowerCase("en")).filter(Boolean))
+  ));
+  const seen = new Set();
+  return first.filter(option => {
+    const key = String(option?.name || "").trim().toLocaleLowerCase("en");
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return commonSets.every(set => set.has(key));
+  });
+}
+
+async function backlogStateChoices(targets) {
+  const items = Array.isArray(targets) ? targets : [];
+  if (!items.length) return [];
+  const types = [...new Set(items.map(target => target.type).filter(Boolean))];
+  if (!types.length) return [];
+  const stateLists = await Promise.all(types.map(type => workItemTypeStates(type)));
+  const shared = sharedWorkItemTypeStates(stateLists);
+  const options = shared.length || types.length > 1
+    ? shared
+    : (items[0].state ? [{ name: items[0].state, color: "" }] : []);
+  return options.map(option => ({
+    label: option.name,
+    dotColor: /^[0-9a-f]{6}$/i.test(option.color || "") ? `#${option.color}` : "#6b778c",
+    selected: items.every(target => sameWorkItemState(target.state, option.name)),
+    value: option.name
+  }));
+}
+
+async function updateBacklogItemState(item, nextState) {
+  if (state.backlogUpdating || state.backlogDeleting || !nextState) return;
+  const targets = backlogActionTargets(item).filter(target => !sameWorkItemState(target.state, nextState));
+  if (!targets.length) return;
+  state.backlogUpdating = true;
+  renderBacklog();
+  els.backlogMeta.textContent = targets.length === 1
+    ? `Changing state of ${workItemKey(targets[0].id)}…`
+    : `Changing state of ${targets.length} work items…`;
+  try {
+    const results = await Promise.allSettled(targets.map(target => azure(`/_apis/wit/workitems/${target.id}?api-version=7.1`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json-patch+json" },
+      body: JSON.stringify([{ op: "add", path: "/fields/System.State", value: nextState }])
+    })));
+    const failed = [];
+    results.forEach((result, index) => {
+      if (result.status === "fulfilled") {
+        syncBacklogWorkItem(targets[index].id, result.value);
+        const appliedState = result.value?.fields?.["System.State"] || nextState;
+        state.knownStates.add(appliedState);
+        if (!state.mapping[appliedState]) addSmartMappings();
+      } else {
+        console.error(result.reason);
+        failed.push(result.reason);
+      }
+    });
+    const updated = targets.length - failed.length;
+    if (updated) pruneFilters(state.backlogItems);
+    if (failed.length) {
+      const auth = failed.some(error => error?.auth);
+      const reason = !auth && failed.length === 1 && failed[0]?.message ? ` ${failed[0].message}` : "";
+      showNotice(`${updated ? `${updated} updated. ` : ""}State could not be changed for ${failed.length} ${failed.length === 1 ? "work item" : "work items"}.${auth ? " The PAT requires ‘Work Items: Read & write’." : reason}`, "error");
+    } else {
+      showNotice(targets.length === 1
+        ? `${workItemKey(targets[0].id)} state changed to ${nextState}.`
+        : `${targets.length} work items changed to ${nextState}.`, "info");
     }
   } finally {
     state.backlogUpdating = false;

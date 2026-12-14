@@ -7,7 +7,7 @@ Jiraish is a compact, Jira-style sprint and backlog interface for Azure DevOps. 
 - Sprint board with To do, Doing, and Done columns, story-point progress and working days remaining, filtering, and grouping by state, assignee, or priority
 - Backlog grouped by sprint while preserving the Azure DevOps order, with Jira-style Epic and Feature navigation
 - Quarterly roadmap that automatically groups committed Features from sprint Stories, stores forecast placement as Feature tags such as `forecast:sprint126:frontend`, and stores manually added roadmap Epics with quarter tags such as `forecast:2026:Q1`
-- Multi-select backlog actions to assign, move to a sprint or backlog position, and delete work items
+- Multi-select backlog actions to change state, assign, move to a sprint or backlog position, and delete work items
 - For you dashboard with configurable work-item and GitHub pull-request widgets
 - Global work-item search plus title/ID filters on the Sprint board, Backlog, and For you pages
 - Confluence-style Azure DevOps wiki reader with persistent navigation, title/path filtering, and Markdown rendering
@@ -30,7 +30,7 @@ Jiraish is a compact, Jira-style sprint and backlog interface for Azure DevOps. 
 
 Click a work-item title to open it. Click elsewhere on a row to select it, use Shift-click to select a range, and use Command-click on macOS or Ctrl-click on Windows and Linux to add or remove individual items. Actions from a selected row apply to the complete selection.
 
-The row menu can assign the selected items, move them to another sprint, move them to an exact position within their current backlog group, or delete them. Jiraish preserves the relative order of a multi-item selection and asks for confirmation before deletion.
+The row menu can change the state of the selected items, assign them, move them to another sprint, move them to an exact position within their current backlog group, or delete them. Jiraish preserves the relative order of a multi-item selection and asks for confirmation before deletion.
 
 The Epic and Feature sidebar shows child counts, completion, unestimated work, and estimates. Selecting a Feature filters the backlog to its children, and **Create story in feature** opens the creation flow with that Feature as parent.
 
