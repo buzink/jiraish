@@ -15979,10 +15979,9 @@ function resetCommentComposer() {
   els.commentComposerInput.dataset.placeholder = "Write a comment…";
   els.commentComposerStatus.textContent = "";
   els.commentComposerStatus.classList.remove("is-error");
-  els.commentComposerInput.contentEditable = "true";
-  els.commentComposerCancel.disabled = false;
-  els.commentComposerSubmit.disabled = false;
-  els.commentComposerSubmit.textContent = "Save";
+  // A successful save hides the form before the submit handler's finally block runs,
+  // so that block skips the busy reset; re-enable every control here.
+  setCommentComposerBusy(false);
   commentEditorView = "preview";
   commentEditorInitialHtml = "";
   commentEditorRevision = 0;
