@@ -59,3 +59,8 @@ this repo goes in `.trail/learnings/`: commit it with the change, so your
 teammates' agent starts from it. Run `trail check` before you commit or open
 a PR: it flags a change that goes against a learning.
 <!-- trail:end -->
+
+## Working agreements for this project
+
+- Commit and push on `main` of `buzink/jiraish` only after the user confirms.
+- The Settings screen has one heading per app (Azure DevOps, GitHub, AI, Google Analytics, Live chat data). Under each heading: first the connection settings with a test button (the test uses the values in the fields, so it works before saving), then the app settings. A new integration follows the same pattern.
